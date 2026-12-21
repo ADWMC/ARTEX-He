@@ -344,7 +344,9 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			// Target gate: a child spawned from a gated scope is gated too, and keeps
 			// the block rules of the calling task. Read from the caller's scope, never
 			// from parent_ref (optional and written by the model). Pins and allow rules
-			// are never copied. Gate-off caller or no scope: created as before.
+			// are never copied. Gate-off caller or no scope: created with the gate off
+			// by default (Manager.CreateTaskWithOptions overrides the DB's scoped
+			// default).
 			// The caller id is read whether or not the gate is on (#841, review
 			// 6154399166): it is the trust boundary for company-grant inheritance,
 			// and a chat session (ConversationID, no TaskID) leaves it 0 so nothing

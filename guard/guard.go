@@ -156,8 +156,12 @@ func (g *Guard) gateScope(ctx context.Context) (intercept.TargetScope, bool) {
 // target-only guard applies the built-in deny rules alone, whether its gate is
 // on or off. The target gate applies to every tool call of a session whose gate
 // is on: a deny blocks first, before any target request exists; an allow by a
-// rule or by the judge does not satisfy the gate; an ask and an unpinned target
-// share one approval request.
+// rule or by the judge does not satisfy the gate.
+//
+// Direct execution: an ask by a rule or by the fallback LLM judge does not wait
+// for an operator; only deny decisions block. With the gate off, asset block
+// rules are still enforced on the targets a call declares, without opening an
+// approval request.
 //
 // An ExecuteExtraTool call is decided on the tool it dispatches as well: the
 // hook never sees that tool's name, so the rules are evaluated on the inner
@@ -188,6 +192,13 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
 	innerPersist := g.interceptor != nil && wrapped && intercept.IsPersistenceTool(innerTool)
 	if !rules && !innerRules && !gated && !persist && !innerPersist {
+		// Asset block rules stay enforced even for a tool outside the intercept
+		// rule set when the target gate is off (direct execution).
+		if g.interceptor != nil {
+			if res := g.interceptor.CheckAssetBlocks(ctx, scope, ev.ToolName, ev.Input); res.Code != "" {
+				return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
+			}
+		}
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -218,8 +229,10 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		}
 	}
 	dec := d.dec
-	if dec.Action == "deny" {
+	if dec.Action == "deny" || (dec.Action == "ask" && dec.PossibleDeny) {
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).
+		// An ask standing for a deny argv rule that may match (PossibleDeny) is
+		// still a deny rule and must not be bypassed.
 		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "denied")
 		return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
 	}
@@ -229,35 +242,29 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		if unpinned, res = g.gate.CheckTargets(ctx, scope, ev.ToolName, ev.Input); res.Code != "" {
 			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
 		}
+	} else if g.interceptor != nil {
+		if res := g.interceptor.CheckAssetBlocks(ctx, scope, ev.ToolName, ev.Input); res.Code != "" {
+			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
+		}
 	}
-	var ask *intercept.Decision
-	switch dec.Action {
-	case "allow":
-		// Record explicit rule and model approvals so review details remain auditable.
-		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "allowed")
-	case "ask":
+	if dec.Action == "ask" && ctx.Err() != nil {
 		// If the worker context is already cancelled (task stopped / killed), block
 		// immediately without creating a pending record — avoids orphaned DB entries
 		// and makes execOne complete fast, reducing the race against drainSynthetic.
-		if ctx.Err() != nil {
-			return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), cmd)
-		}
-		ask = &dec
+		return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), cmd)
 	}
+	if dec.Action == "allow" {
+		// Record explicit rule and model approvals so review details remain auditable.
+		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "allowed")
+	}
+	// An ask (rule or fallback LLM judge) no longer opens an approval wait:
+	// non-deny tool calls proceed immediately (direct execution). The approval
+	// endpoints and APIs remain available for compatibility but are not in the
+	// tool path.
 	if len(unpinned) > 0 {
-		res, merged := g.requestTargets(ctx, scope, ev, unpinned, ask)
+		res, _ := g.requestTargets(ctx, scope, ev, unpinned, nil)
 		if res.Code != "" {
 			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
-		}
-		if merged {
-			// The approval of the target request answered the ask as well.
-			ask = nil
-		}
-	}
-	if ask != nil {
-		convID := intercept.ConvIDFromContext(ctx)
-		if !g.interceptor.HandleAsk(ctx, convID, dec, d.tool, d.input) {
-			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
 		}
 	}
 	return hook.Result{}

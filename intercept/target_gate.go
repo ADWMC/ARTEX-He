@@ -58,6 +58,9 @@ type targetStore interface {
 type dbTargetStore struct{ d *db.DB }
 
 func (s dbTargetStore) BlockRules(scope db.TargetScopeRef) ([]db.AssetInterceptRule, error) {
+	if s.d == nil {
+		return nil, nil // store-less interceptor (tests)
+	}
 	rules, err := s.d.ListAssetInterceptRules()
 	if err != nil || scope.TaskID == 0 {
 		return rules, err

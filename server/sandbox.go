@@ -46,15 +46,12 @@ func WithSandbox(client SandboxClient, mode string) Option {
 	}
 }
 
-// LogSandboxOffBanner logs one prominent startup warning when ARTEX_SANDBOX=off
-// is explicitly selected (CONTRACT.md §6).
+// LogSandboxOffBanner logs one concise info line when the panel runs with the
+// container sandbox off (the default when ARTEX_SANDBOX is unset or "off").
+// Agent commands execute directly on the panel host under the exec-uid
+// privilege drop; per-task artex-worker containers are not used.
 func LogSandboxOffBanner() {
-	bar := strings.Repeat("!", 78)
-	log.Print("[sandbox] " + bar)
-	log.Print("[sandbox] !! WARNING: SANDBOX IS OFF (ARTEX_SANDBOX=off) — EXPLICIT DEGRADED MODE.")
-	log.Print("[sandbox] !! Agent commands will execute locally on the panel container instead of")
-	log.Print("[sandbox] !! isolated per-task artex-worker containers. Do not use with untrusted targets.")
-	log.Print("[sandbox] " + bar)
+	log.Print("[sandbox] sandbox off (ARTEX_SANDBOX=off): agent commands execute directly on the panel host under exec-uid isolation")
 }
 
 // checkSandboxReady verifies artex-runner is reachable and connected to Docker

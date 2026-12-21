@@ -199,14 +199,16 @@ type PanelConfig struct {
 	RunnerToken string
 }
 
-// ModeFromEnv reads ARTEX_SANDBOX. Unset/empty defaults to "required".
+// ModeFromEnv reads ARTEX_SANDBOX. Unset/empty defaults to "off" (direct
+// execution on the panel host under exec-uid isolation); "required" selects
+// the per-task artex-worker sandbox and must be named explicitly.
 func ModeFromEnv() (string, error) {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(EnvSandboxMode)))
 	switch raw {
-	case "", ModeRequired:
-		return ModeRequired, nil
-	case ModeOff:
+	case "", ModeOff:
 		return ModeOff, nil
+	case ModeRequired:
+		return ModeRequired, nil
 	default:
 		return "", fmt.Errorf("invalid %s=%q (want %q or %q)", EnvSandboxMode, raw, ModeRequired, ModeOff)
 	}

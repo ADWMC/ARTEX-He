@@ -118,10 +118,14 @@ func TestSandboxRequiredRefusesTaskStartWhenRunnerDown(t *testing.T) {
 		t.Fatalf("Engine.Pause did not call runner.Kill: %+v", stub.kills)
 	}
 
-	// Verify ModeFromEnv defaults to required.
+	// Verify ModeFromEnv defaults to off (direct execution).
 	t.Setenv(sandbox.EnvSandboxMode, "")
+	if m, err := sandbox.ModeFromEnv(); err != nil || m != sandbox.ModeOff {
+		t.Fatalf("ModeFromEnv() = %q %v, want off", m, err)
+	}
+	t.Setenv(sandbox.EnvSandboxMode, "required")
 	if m, err := sandbox.ModeFromEnv(); err != nil || m != sandbox.ModeRequired {
-		t.Fatalf("ModeFromEnv() = %q %v, want required", m, err)
+		t.Fatalf("ModeFromEnv(required) = %q %v, want required", m, err)
 	}
 	t.Setenv(sandbox.EnvSandboxMode, "bogus")
 	if _, err := sandbox.ModeFromEnv(); err == nil {
@@ -129,13 +133,18 @@ func TestSandboxRequiredRefusesTaskStartWhenRunnerDown(t *testing.T) {
 	}
 }
 
-func TestSandboxOffLogsLoudBanner(t *testing.T) {
+func TestSandboxOffLogsConciseInfo(t *testing.T) {
 	out := captureLog(t, func() {
 		LogSandboxOffBanner()
 	})
-	for _, want := range []string{"SANDBOX IS OFF", "ARTEX_SANDBOX=off", "DEGRADED MODE"} {
+	for _, want := range []string{"sandbox off", "ARTEX_SANDBOX=off"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("LogSandboxOffBanner missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"WARNING", "DEGRADED MODE", "!!"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("LogSandboxOffBanner still contains %q:\n%s", unwanted, out)
 		}
 	}
 }

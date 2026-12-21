@@ -155,8 +155,8 @@ func TestArgvPossibleMatchOrder(t *testing.T) {
 		{ID: 3, Name: "deny rm", Enabled: true, Priority: 80, MatchTarget: "tool_input", MatchType: "string", Pattern: "rm -rf", Action: "deny"},
 	})
 	dec, ok := ic.Match("Bash", bashInput(`"$T" x; curl -s http://x.htb/`))
-	if !ok || dec.Action != "ask" || dec.RuleID != 1 || dec.TimeoutAction != "deny" {
-		t.Errorf("possible nmap then allow curl: got (%+v, %v), want ask of rule 1", dec, ok)
+	if !ok || dec.Action != "ask" || dec.RuleID != 1 || dec.TimeoutAction != "deny" || !dec.PossibleDeny {
+		t.Errorf("possible nmap then allow curl: got (%+v, %v), want ask of rule 1 with PossibleDeny", dec, ok)
 	}
 	dec, ok = ic.Match("Bash", bashInput(`"$T" x; rm -rf /tmp/x`))
 	if !ok || dec.Action != "deny" || dec.RuleID != 3 {
@@ -167,8 +167,8 @@ func TestArgvPossibleMatchOrder(t *testing.T) {
 	ic.SetRulesForTest([]db.InterceptRule{{ID: 4, Name: "ask nmap", Enabled: true, Priority: 100, MatchTarget: "tool_input",
 		MatchType: "argv", Pattern: `["nmap"]`, Action: "ask", TimeoutEnabled: true, TimeoutSeconds: 30, TimeoutAction: "allow"}})
 	dec, ok = ic.Match("Bash", bashInput(`"$T" x`))
-	if !ok || dec.Action != "ask" || !dec.TimeoutEnabled || dec.TimeoutSeconds != 30 || dec.TimeoutAction != "allow" {
-		t.Errorf("possible match of an ask rule: got (%+v, %v), want its timeout policy", dec, ok)
+	if !ok || dec.Action != "ask" || !dec.TimeoutEnabled || dec.TimeoutSeconds != 30 || dec.TimeoutAction != "allow" || dec.PossibleDeny {
+		t.Errorf("possible match of an ask rule: got (%+v, %v), want its timeout policy without PossibleDeny", dec, ok)
 	}
 }
 
