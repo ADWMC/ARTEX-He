@@ -5,8 +5,16 @@
 #   docker compose -f docker-compose.ghcr.yml up -d
 #
 # The pull above also fetches artex-worker and artex-egress-proxy, which the
-# runner starts per task. A plain pull skips them, and the first task then fails
-# with "No such image".
+# runner starts per task. A plain pull skips them, and a sandbox run then fails
+# with "No such image" on the first task.
+#
+# Agent execution defaults to ARTEX_SANDBOX=off: commands run in this panel
+# container and the runner service stays stopped. To run the isolated per-task
+# workers instead, set ARTEX_SANDBOX=required in .env and enable the sandbox
+# profile (pull first, so the per-task images exist before the first task):
+#
+#   docker compose -f docker-compose.ghcr.yml --profile sandbox --profile build-only pull
+#   docker compose -f docker-compose.ghcr.yml --profile sandbox up -d
 #
 # Set POSTGRES_PASSWORD in .env. The images default to 0.7.1: an upgrade is an
 # explicit ARTEX_IMAGE_TAG edit, not an implicit `pull` of a moving tag (set
@@ -48,8 +56,6 @@ services:
       - "no-new-privileges:true"
     depends_on:
       postgres:
-        condition: service_healthy
-      artex-runner:
         condition: service_healthy
     networks:
       - default
@@ -99,11 +105,16 @@ services:
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
       ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
-      # Agent execution runs in disposable per-task worker containers. The
-      # sandbox images are published beside the panel image.
-      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
+      # Agent execution isolation: off (default, commands run in this panel
+      # container) or required (one disposable worker container per task; needs
+      # the artex-runner service, enabled with `--profile sandbox`).
+      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-off}
       ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+      # Only used when ARTEX_SANDBOX=required; empty otherwise. When the runner
+      # service (profile "sandbox") is enabled, install.sh and update.sh generate
+      # it into .env — or set it by hand: openssl rand -hex 32. An empty token
+      # with a required runner makes the runner refuse to start (fail closed).
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:-}
     ports:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
@@ -114,6 +125,9 @@ services:
     restart: unless-stopped
 
   artex-runner:
+    # Sandbox mode only (ARTEX_SANDBOX=required): start it with
+    # `docker compose -f docker-compose.ghcr.yml --profile sandbox up -d`.
+    profiles: ["sandbox"]
     image: ghcr.io/baarai/artex-runner:${ARTEX_IMAGE_TAG:-0.7.1}
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
@@ -144,7 +158,8 @@ services:
       # - /srv/kb:/srv/kb:ro
     environment:
       DOCKER_SOCK: /var/run/docker.sock
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+      # Empty here makes the runner refuse to start (fail closed, logged).
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:-}
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}}
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}}
       # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
@@ -183,14 +198,17 @@ services:
     restart: unless-stopped
 
   # Images the runner instantiates per task. They are pulled with
-  # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
+  # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`
+  # (or with `--profile sandbox --profile build-only pull` together with the
+  # runner, see the header). "sandbox" starts them alongside the runner
+  # profile; the runner itself creates one container of each per task.
   artex-worker:
     image: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
-    profiles: ["build-only"]
+    profiles: ["build-only", "sandbox"]
 
   artex-egress-proxy:
     image: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
-    profiles: ["build-only"]
+    profiles: ["build-only", "sandbox"]
 
 networks:
   runner-net:
