@@ -11,6 +11,10 @@ test("defaults to goal mode with web_api profile, coverage enabled, and turbo en
   assert.equal(initialCreateTaskSheetState.form.turbo, true);
 });
 
+test("target gate defaults to off (no target approvals) in direct/no-approval mode", () => {
+  assert.equal(initialCreateTaskSheetState.form.targetGateMode, "off");
+});
+
 test("switching to coverage mode forces coverageEnabled on; disabling coverage resets mode to goal", () => {
   const s1 = reduce([
     { type: "formFieldChanged", patch: { coverageEnabled: false } },
@@ -25,14 +29,18 @@ test("switching to coverage mode forces coverageEnabled on; disabling coverage r
   assert.equal(s2.form.taskMode, "goal");
 });
 
-test("taskCreated resets taskMode, coverageProfile, and turbo to defaults", () => {
+test("taskCreated resets taskMode, coverageProfile, targetGateMode, and turbo to defaults", () => {
   const s = reduce([
     { type: "openChanged", open: true },
-    { type: "formFieldChanged", patch: { taskMode: "coverage", coverageProfile: "recon_surface", turbo: false } },
+    {
+      type: "formFieldChanged",
+      patch: { taskMode: "coverage", coverageProfile: "recon_surface", turbo: false, targetGateMode: "on" },
+    },
     { type: "taskCreated" },
   ]);
   assert.equal(s.open, false);
   assert.equal(s.form.taskMode, "goal");
   assert.equal(s.form.coverageProfile, "web_api");
+  assert.equal(s.form.targetGateMode, "off");
   assert.equal(s.form.turbo, true);
 });

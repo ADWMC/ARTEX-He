@@ -58,7 +58,8 @@ export type CreateTaskForm = {
   interceptRules: AssetInterceptRuleInput[];
   /**
    * Target gate: the switch that decides whether the block rules above are matched against outbound network
-   * targets at all. "auto" sends nothing, so the backend keeps its default (on for scoped tasks, off otherwise).
+   * targets at all. "auto" sends nothing, so the backend keeps its default (on for scoped tasks, off otherwise);
+   * the UI defaults to "off" for direct/no-approval use.
    */
   targetGateMode: "auto" | "on" | "off";
   /** Turbo mode: approvals of this task are accepted automatically; off by default, and only sent when on. */
@@ -119,7 +120,9 @@ export const initialCreateTaskForm: CreateTaskForm = {
   taskMode: "goal",
   coverageProfile: "web_api",
   interceptRules: [],
-  targetGateMode: "auto",
+  // "off" = the field is sent explicitly, so a scoped task no longer turns the
+  // target-approval gate on by default (matches the backend's new default).
+  targetGateMode: "off",
   turbo: true,
   credentials: [],
 };
