@@ -405,7 +405,7 @@ func composeRendered(t *testing.T, extra ...string) composeProject {
 	}
 	env = append(env, "POSTGRES_PASSWORD=test", "ARTEX_RUNNER_TOKEN=testtoken")
 	env = append(env, extra...)
-	cmd := exec.Command("docker", "compose", "-f", "../docker-compose.yml", "-f", "../docker-compose.sandbox.yml", "config", "--format", "json")
+	cmd := exec.Command("docker", "compose", "-f", "../docker-compose.yml", "-f", "../docker-compose.sandbox.yml", "--profile", "sandbox", "config", "--format", "json")
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {

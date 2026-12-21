@@ -44,6 +44,14 @@ func RedirectCheck(toolName string) func(req *http.Request, via []*http.Request)
 		ctx := req.Context()
 		scope, on := renderedScope(ctx)
 		if !on {
+			if scope.Interceptor != nil {
+				hop := req.URL.String()
+				from := via[len(via)-1].URL.String()
+				input, _ := json.Marshal(map[string]string{"url": hop, "redirect_from": from})
+				if res := scope.Interceptor.CheckAssetBlocks(ctx, scope, toolName, input); res.Code != "" {
+					return &redirectError{res: res, from: from, hop: hop, scope: scope.scopeName()}
+				}
+			}
 			return nil
 		}
 		return checkRedirectHop(ctx, scope, toolName, req.URL.String(), via[len(via)-1].URL.String())

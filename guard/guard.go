@@ -221,18 +221,14 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 	if rules {
 		if dec, ok := g.interceptor.Match(ev.ToolName, ev.Input); ok {
 			d.consider(dec, ev.ToolName, ev.Input, true)
-		} else if !d.ok {
-			// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
-			// or unwired, keep current behavior and allow.
-			dec, _ := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
-			d.consider(dec, ev.ToolName, ev.Input, true)
 		}
+		// Fallback LLM judge is bypassed in direct-execution mode so non-matching
+		// tool calls proceed immediately without synchronous judge latency or popups.
 	}
 	dec := d.dec
-	if dec.Action == "deny" || (dec.Action == "ask" && dec.PossibleDeny) {
+	if dec.Action == "deny" {
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).
-		// An ask standing for a deny argv rule that may match (PossibleDeny) is
-		// still a deny rule and must not be bypassed.
+		// PossibleDeny asks (unknown runtime shell program) are relaxed in direct-execution mode.
 		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "denied")
 		return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
 	}

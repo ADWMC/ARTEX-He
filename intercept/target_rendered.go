@@ -32,10 +32,13 @@ const renderedPasses = 3
 // parsed, resolved, read or written.
 func GateRenderedURL(ctx context.Context, toolName, rawURL string) TargetResult {
 	scope, on := renderedScope(ctx)
+	input := renderedInput("url", rawURL)
 	if !on {
+		if scope.Interceptor != nil {
+			return scope.Interceptor.CheckAssetBlocks(ctx, scope, toolName, input)
+		}
 		return TargetResult{}
 	}
-	input := renderedInput("url", rawURL)
 	t, err := urlTarget(rawURL)
 	if err != nil {
 		return undeterminedTarget(ctx, scope, toolName, input, "the target of the rendered URL could not be read ("+err.Error()+")")
@@ -55,6 +58,16 @@ func GateRenderedURL(ctx context.Context, toolName, rawURL string) TargetResult 
 func GateRenderedCommand(ctx context.Context, toolName, command string, readings ...string) TargetResult {
 	scope, on := renderedScope(ctx)
 	if !on {
+		if scope.Interceptor != nil {
+			if res := scope.Interceptor.CheckAssetBlocks(ctx, scope, toolName, renderedInput("command", command)); res.Code != "" {
+				return res
+			}
+			for _, r := range readings {
+				if res := scope.Interceptor.CheckAssetBlocks(ctx, scope, toolName, renderedInput("command", r)); res.Code != "" {
+					return res
+				}
+			}
+		}
 		return TargetResult{}
 	}
 	if owned, res := scope.Interceptor.runtimeEgressMayOwnCall(ctx, scope); owned || res.Code != "" {

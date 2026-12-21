@@ -406,9 +406,9 @@ func TestAskRuleIsBypassed(t *testing.T) {
 	}
 }
 
-// An ask standing for a deny argv rule that may match is still a deny rule:
-// bypassing approvals must not let the call through.
-func TestPossibleDenyArgvRuleStillBlocks(t *testing.T) {
+// In direct-execution mode, a PossibleDeny ask (unknown runtime shell program
+// such as "$TOOL") does not block the call; only definitive deny rules block.
+func TestPossibleDenyArgvRuleAllowedInDirectMode(t *testing.T) {
 	ic := intercept.New(nil)
 	ic.SetRulesForTest([]db.InterceptRule{{
 		ID: 1, Name: "deny nmap", Enabled: true, Priority: 50,
@@ -416,9 +416,8 @@ func TestPossibleDenyArgvRuleStillBlocks(t *testing.T) {
 		Message: "nmap is forbidden",
 	}})
 	g := NewWithInterceptor(ic)
-	block, msg := pre(g, context.Background(), "Bash", `{"command":"\"$TOOL\" -sV x.example"}`)
-	if !block || !strings.Contains(msg, "may match this command") {
-		t.Fatalf("possible deny: block=%v msg=%q, want a block", block, msg)
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"\"$TOOL\" -sV x.example"}`); block {
+		t.Fatalf("possible deny blocked direct execution: %s", msg)
 	}
 }
 

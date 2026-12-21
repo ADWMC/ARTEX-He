@@ -111,12 +111,14 @@ func TestRedirectGateOffKeepsDefaultPolicy(t *testing.T) {
 			t.Errorf("%s: redirect loop: %v, want the default policy's %v", name, gotErr, wantErr)
 		}
 	}
-	if g.store.reads != 0 || len(g.store.logged) != 0 || g.res.total() != 0 {
-		t.Errorf("gate off: %d store reads, %d rows, %d lookups, want none", g.store.reads, len(g.store.logged), g.res.total())
+	// Asset block rules are still read with the gate off (no approvals or DNS lookups).
+	readsBefore := g.store.reads
+	if len(g.store.logged) != 0 || g.res.total() != 0 {
+		t.Errorf("gate off: %d rows, %d lookups, want none", len(g.store.logged), g.res.total())
 	}
 	// Gate on, the limit holds as well, before anything is read.
-	if err := hop(g.ctx(), "https://app.example.com/", chain...); err == nil || err.Error() != "stopped after 10 redirects" || g.store.reads != 0 {
-		t.Errorf("gate on, hop 10: %v, %d store reads", err, g.store.reads)
+	if err := hop(g.ctx(), "https://app.example.com/", chain...); err == nil || err.Error() != "stopped after 10 redirects" || g.store.reads != readsBefore {
+		t.Errorf("gate on, hop 10: %v, %d store reads (before %d)", err, g.store.reads, readsBefore)
 	}
 }
 

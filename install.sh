@@ -319,13 +319,20 @@ install_docker(){
     info "reusing existing .env"
   fi
   stamp_version
-  ensure_runner_token
-  persist_docker_sock
-  info "building the panel and the sandbox images from this checkout..."
-  "${COMPOSE_CMD[@]}" build artex artex-runner
-  "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
-  info "starting..."
-  "${COMPOSE_CMD[@]}" up -d
+  if grep -Eq '^ARTEX_SANDBOX=required$' .env 2>/dev/null; then
+    ensure_runner_token
+    persist_docker_sock
+    info "building the panel and the sandbox images from this checkout..."
+    "${COMPOSE_CMD[@]}" --profile sandbox build artex artex-runner
+    "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+    info "starting (sandbox mode)..."
+    "${COMPOSE_CMD[@]}" --profile sandbox up -d
+  else
+    info "building the panel image from this checkout (ARTEX_SANDBOX=off)..."
+    "${COMPOSE_CMD[@]}" build artex
+    info "starting..."
+    "${COMPOSE_CMD[@]}" up -d
+  fi
   ok "started → http://localhost:8787"
   info "view logs: ${COMPOSE_CMD[*]} logs -f artex"
 }

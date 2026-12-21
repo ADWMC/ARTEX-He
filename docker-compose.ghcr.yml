@@ -198,17 +198,14 @@ services:
     restart: unless-stopped
 
   # Images the runner instantiates per task. They are pulled with
-  # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`
-  # (or with `--profile sandbox --profile build-only pull` together with the
-  # runner, see the header). "sandbox" starts them alongside the runner
-  # profile; the runner itself creates one container of each per task.
+  # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
   artex-worker:
     image: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
-    profiles: ["build-only", "sandbox"]
+    profiles: ["build-only"]
 
   artex-egress-proxy:
     image: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
-    profiles: ["build-only", "sandbox"]
+    profiles: ["build-only"]
 
 networks:
   runner-net:

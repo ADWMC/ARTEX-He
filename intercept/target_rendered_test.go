@@ -39,8 +39,17 @@ func TestRenderedGateOffTouchesNothing(t *testing.T) {
 			}
 		}
 	}
-	if g.store.reads != 0 || len(g.store.logged) != 0 || g.res.total() != 0 {
-		t.Errorf("gate off: %d store reads, %d rows, %d lookups, want none", g.store.reads, len(g.store.logged), g.res.total())
+	// Gate off skips approvals, logs, and DNS lookups, while still checking asset block rules.
+	if len(g.store.logged) != 0 || g.res.total() != 0 {
+		t.Errorf("gate off: %d rows, %d lookups, want none", len(g.store.logged), g.res.total())
+	}
+	g.store.rules = []db.AssetInterceptRule{{ID: 1, Enabled: true, Kind: "fuzzy_domain", Pattern: ".gov"}}
+	offCtx := WithTargetScope(context.Background(), TargetScope{TaskID: "7", Enabled: func() bool { return false }, Interceptor: g.ic})
+	if res := GateRenderedURL(offCtx, "probe", "https://portal.agency.gov/"); res.Code != TargetRuleBlocked {
+		t.Errorf("gate off rendered blocked URL: %+v, want %s", res, TargetRuleBlocked)
+	}
+	if res := GateRenderedCommand(offCtx, "probe", "curl https://portal.agency.gov/"); res.Code != TargetRuleBlocked {
+		t.Errorf("gate off rendered blocked command: %+v, want %s", res, TargetRuleBlocked)
 	}
 }
 

@@ -279,9 +279,8 @@ func (s *Server) gateTestTool(ctx context.Context, toolName, field, text string)
 		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "denied")
 		return guard.BlockMessage(dec.Message), true
 	case "ask":
-		if !ic.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input) {
-			return guard.BlockMessage("manual approval not granted (user rejected or approval timed out)"), true
-		}
+		// Direct execution: ask rules no longer block the operator's test call waiting for approval.
+		return "", false
 	case "allow":
 		// Record a rule-approved test call, as the agent path records a rule allow.
 		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "allowed")

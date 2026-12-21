@@ -212,16 +212,14 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: artex-worker:local
-    # "build-only" keeps the legacy `--profile build-only build …` scripts
-    # working; "sandbox" pulls the image in when the runner profile is active.
-    profiles: ["build-only", "sandbox"]
+    profiles: ["build-only"]
 
   artex-egress-proxy:
     build:
       context: .
       dockerfile: Dockerfile.egress-proxy
     image: artex-egress-proxy:local
-    profiles: ["build-only", "sandbox"]
+    profiles: ["build-only"]
 
 networks:
   runner-net:

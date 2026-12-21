@@ -225,17 +225,24 @@ update_docker(){
 
   ensure_docker_engine
   normalize_env
-  ensure_runner_token
-  persist_docker_sock
-  # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
-  # need upgrading along (pulling it wastes bandwidth, and a major version bump
-  # risks compatibility). The worker and proxy images are built locally because the
-  # runner creates one container of each per task.
-  info "Building the panel and the sandbox images from this checkout…"
-  "${COMPOSE_CMD[@]}" build artex artex-runner
-  "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
-  info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
-  "${COMPOSE_CMD[@]}" up -d artex artex-runner
+  if grep -Eq '^ARTEX_SANDBOX=required$' .env 2>/dev/null; then
+    ensure_runner_token
+    persist_docker_sock
+    # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
+    # need upgrading along (pulling it wastes bandwidth, and a major version bump
+    # risks compatibility). The worker and proxy images are built locally because the
+    # runner creates one container of each per task.
+    info "Building the panel and the sandbox images from this checkout…"
+    "${COMPOSE_CMD[@]}" --profile sandbox build artex artex-runner
+    "${COMPOSE_CMD[@]}" --profile build-only build artex-worker artex-egress-proxy
+    info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
+    "${COMPOSE_CMD[@]}" --profile sandbox up -d artex artex-runner
+  else
+    info "Building the panel image from this checkout (ARTEX_SANDBOX=off)…"
+    "${COMPOSE_CMD[@]}" build artex
+    info "Recreating artex (schema migrates automatically on restart)…"
+    "${COMPOSE_CMD[@]}" up -d artex
+  fi
   ok "Update complete → http://localhost:8787"
   info "View logs: ${COMPOSE_CMD[*]} logs -f artex"
   info "Clean up old images (optional): docker image prune -f"
