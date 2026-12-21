@@ -49,8 +49,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      artex-runner:
-        condition: service_healthy
     networks:
       - default
       - runner-net
@@ -99,16 +97,22 @@ services:
       ARTEX_TASK_BUDGET_TURNS: ${ARTEX_TASK_BUDGET_TURNS:-}
       ARTEX_INTENT_BUDGET_TOKENS: ${ARTEX_INTENT_BUDGET_TOKENS:-}
       ARTEX_INTENT_BUDGET_TURNS: ${ARTEX_INTENT_BUDGET_TURNS:-}
-      # Agent execution runs in disposable per-task worker containers. The
-      # runner is part of this compose file; its token must be set in .env.
-      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-required}
+      # Agent execution isolation: off (default, commands run in this panel
+      # container) or required (one disposable worker container per task; needs
+      # the artex-runner service, enabled with `--profile sandbox`). Explicit
+      # degraded mode: ARTEX logs a loud startup banner in off mode.
+      ARTEX_SANDBOX: ${ARTEX_SANDBOX:-off}
       ARTEX_STATEFUL_GUARD: ${ARTEX_STATEFUL_GUARD:-on}
       # Opt-in tmux-backed interactive PTY sessions inside worker containers (off by default).
       # Note: container isolation, egress proxy, and target gate remain active, but Bash-only
       # argv rules and the built-in "Pipe into a shell" rule do not inspect shell_send input.
       ARTEX_SANDBOX_INTERACTIVE_SHELL: ${ARTEX_SANDBOX_INTERACTIVE_SHELL:-}
       ARTEX_RUNNER_URL: ${ARTEX_RUNNER_URL:-http://artex-runner:8789}
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+      # Only used when ARTEX_SANDBOX=required; empty otherwise. When the runner
+      # service (profile "sandbox") is enabled, install.sh and update.sh generate
+      # it into .env — or set it by hand: openssl rand -hex 32. An empty token
+      # with a required runner makes the runner refuse to start (fail closed).
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:-}
     ports:
       - "${ARTEX_BIND_ADDR:-127.0.0.1}:8787:8787"
       - "127.0.0.1:8788:8788"
@@ -126,6 +130,11 @@ services:
     restart: unless-stopped
 
   artex-runner:
+    # Sandbox mode only (ARTEX_SANDBOX=required): start it with
+    # `docker compose --profile sandbox up -d`. A plain `docker compose up -d`
+    # runs postgres + artex alone, with agent commands executing directly in
+    # the artex container (ARTEX_SANDBOX defaults to off).
+    profiles: ["sandbox"]
     build:
       context: .
       dockerfile: Dockerfile.runner
@@ -159,7 +168,8 @@ services:
       # - /srv/kb:/srv/kb:ro
     environment:
       DOCKER_SOCK: /var/run/docker.sock
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
+      # Empty here makes the runner refuse to start (fail closed, logged).
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:-}
       ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-artex-worker:local}
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-artex-egress-proxy:local}
       # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
@@ -202,14 +212,16 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     image: artex-worker:local
-    profiles: ["build-only"]
+    # "build-only" keeps the legacy `--profile build-only build …` scripts
+    # working; "sandbox" pulls the image in when the runner profile is active.
+    profiles: ["build-only", "sandbox"]
 
   artex-egress-proxy:
     build:
       context: .
       dockerfile: Dockerfile.egress-proxy
     image: artex-egress-proxy:local
-    profiles: ["build-only"]
+    profiles: ["build-only", "sandbox"]
 
 networks:
   runner-net:
