@@ -105,6 +105,7 @@ func TestDestructiveSystemCommandsSeparateFlags(t *testing.T) {
 	miss := []string{
 		"rm -r ./dir",
 		"rm -rf ./dir",
+		"rm -rf ./tmp",
 		"rm -f -r ./dir",
 		"ls -la",
 	}
@@ -279,9 +280,10 @@ func TestPipeIntoShellPattern(t *testing.T) {
 	}
 }
 
-// The v5 seed inserts the pipe-into-a-shell ask once. Deleting or disabling the
-// rule afterwards is the operator's decision and survives a restart, because the
-// setting is written only after the insert.
+// The v5 seed inserts the pipe-into-a-shell ask once. Under the built-in rule
+// policy the rule ships disabled, so a fresh database keeps the row without
+// prompting. Deleting or enabling the rule afterwards is the operator's decision
+// and survives a restart, because the setting is written only after the insert.
 func TestSeedDefaultInterceptRulesV5(t *testing.T) {
 	d := openTargetDB(t)
 	const name = "[built-in] Pipe into a shell"
@@ -301,16 +303,19 @@ func TestSeedDefaultInterceptRulesV5(t *testing.T) {
 		t.Fatal(err)
 	}
 	var action, timeoutAction string
-	var timeoutEnabled bool
+	var enabled, timeoutEnabled bool
 	var timeoutSeconds, priority int
-	if err := d.QueryRow(`SELECT action, priority, timeout_enabled, timeout_seconds, timeout_action FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
+	if err := d.QueryRow(`SELECT action, priority, enabled, timeout_enabled, timeout_seconds, timeout_action FROM intercept_rules WHERE name=$1`, name).Scan(&action, &priority, &enabled, &timeoutEnabled, &timeoutSeconds, &timeoutAction); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
 	if action != "ask" {
 		t.Errorf("action=%q, want ask", action)
 	}
-	// The first matching rule decides, so the ask sits below every built-in
-	// deny: `curl -XDELETE ... | sh` stays a deny.
+	if enabled {
+		t.Error("enabled=true, want the built-in ask seeded disabled")
+	}
+	// The first matching rule decides, so the ask sits below every enabled
+	// built-in deny rule.
 	if priority != 75 {
 		t.Errorf("priority=%d, want 75", priority)
 	}
