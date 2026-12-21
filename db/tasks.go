@@ -54,7 +54,8 @@ type Task struct {
 	// are skipped while work is in flight and the open-goal set is unchanged.
 	PlanQuietMode bool `json:"plan_quiet_mode"`
 	// TargetGate is the per-task opt-in of the approval gate for asset targets.
-	// false (default) = no gate, behaviour unchanged.
+	// false (default) = no gate, behaviour unchanged; a task with a scope does
+	// not turn it on by itself.
 	TargetGate bool `json:"target_gate"`
 	// Turbo is the per-task Turbo mode: while it is on, the approval requests of
 	// the task are accepted automatically and recorded as decided by Turbo. It
@@ -192,8 +193,8 @@ type TaskCreateOptions struct {
 	// the ordered-failover semantics.
 	LLMRotate *bool
 	// TargetGate controls the approval gate for asset targets. When nil, it
-	// defaults ON for any task with a scope (CompanyIDs or InterceptRules) and
-	// OFF for unscoped tasks; pass an explicit false pointer to opt out.
+	// defaults OFF for every new task, scoped or not; pass true to enable it,
+	// or false to record an explicit opt-out (target_gate_opt_out=true).
 	TargetGate *bool
 	// Turbo starts the task in Turbo mode. It is explicit: false (default)
 	// leaves every approval request to an operator. TurboChangedBy and
@@ -310,13 +311,13 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		rotate = *opts.LLMRotate
 	}
 	t.LLMRotate = rotate
-	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
+	// The target gate defaults OFF for every new task, scoped or not. An
+	// explicit caller value is honored: true enables the gate, false turns it
+	// off and records target_gate_opt_out.
 	targetGateOptOut := false
 	if opts.TargetGate != nil {
 		t.TargetGate = *opts.TargetGate
 		targetGateOptOut = !*opts.TargetGate
-	} else {
-		t.TargetGate = hasScope
 	}
 	if err := tx.QueryRow(`
 INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out, task_mode, coverage_profile, coverage_risk_classes, turbo)

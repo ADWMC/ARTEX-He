@@ -41,11 +41,16 @@ func TestTargetGatePostureCountsCurrentUnfinishedTasks(t *testing.T) {
 	implicit := create("implicit off", TaskCreateOptions{})
 	check("implicit off", 1, 0)
 
-	// A scoped task defaults to gate-on and does not change either count.
-	create("scoped on", TaskCreateOptions{InterceptRules: []TaskInterceptRuleInput{{
+	// A scoped task also defaults to gate-off, as an implicit off (not an
+	// explicit operator opt-out).
+	scopedDefault := create("scoped default off", TaskCreateOptions{InterceptRules: []TaskInterceptRuleInput{{
 		Kind: "exact_domain", Pattern: "posture.example.com", Action: "allow", Enabled: true,
 	}}})
-	check("default on", 1, 0)
+	check("scoped default off", 2, 0)
+	if err := d.SetStatus(scopedDefault.ID, "done"); err != nil {
+		t.Fatal(err)
+	}
+	check("scoped default done excluded", 1, 0)
 
 	off, on := false, true
 	explicit := create("scoped explicit off", TaskCreateOptions{
