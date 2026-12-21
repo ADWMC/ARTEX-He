@@ -23,6 +23,43 @@ import (
 	"time"
 )
 
+func TestModeFromEnvDefaultsOff(t *testing.T) {
+	for _, raw := range []string{"", "   "} {
+		t.Setenv(EnvSandboxMode, raw)
+		m, err := ModeFromEnv()
+		if err != nil || m != ModeOff {
+			t.Fatalf("ModeFromEnv(%q) = %q %v, want off", raw, m, err)
+		}
+	}
+	t.Setenv(EnvSandboxMode, "required")
+	if m, err := ModeFromEnv(); err != nil || m != ModeRequired {
+		t.Fatalf("ModeFromEnv(required) = %q %v, want required", m, err)
+	}
+	t.Setenv(EnvSandboxMode, "OFF")
+	if m, err := ModeFromEnv(); err != nil || m != ModeOff {
+		t.Fatalf("ModeFromEnv(OFF) = %q %v, want off", m, err)
+	}
+	t.Setenv(EnvSandboxMode, "bogus")
+	if _, err := ModeFromEnv(); err == nil {
+		t.Fatal("ModeFromEnv accepted invalid mode")
+	}
+}
+
+func TestPanelConfigFromEnvDefaultOff(t *testing.T) {
+	t.Setenv(EnvSandboxMode, "")
+	t.Setenv(EnvRunnerURL, "")
+	t.Setenv(EnvRunnerToken, "")
+	cfg, err := PanelConfigFromEnv()
+	if err != nil || cfg.Mode != ModeOff || cfg.RunnerURL != DefaultRunnerURL {
+		t.Fatalf("PanelConfigFromEnv() = %+v err=%v, want mode off and default runner URL", cfg, err)
+	}
+	t.Setenv(EnvSandboxMode, "required")
+	t.Setenv(EnvRunnerURL, "http://runner.example:8789/")
+	if cfg, err := PanelConfigFromEnv(); err != nil || cfg.Mode != ModeRequired || cfg.RunnerURL != "http://runner.example:8789" {
+		t.Fatalf("PanelConfigFromEnv(required) = %+v err=%v", cfg, err)
+	}
+}
+
 func TestValidateEnvRejectsForbiddenPatternsAndOversizedValues(t *testing.T) {
 	forbidden := []string{
 		"ARTEX_PG_DSN", "ARTEX_RUNNER_TOKEN", "artex_secret",

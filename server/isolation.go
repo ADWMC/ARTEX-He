@@ -130,7 +130,10 @@ type SecurityPostureCheck struct {
 }
 
 // SecurityStartupWarnings builds loud operator warnings when egress enforcement
-// or target gating is disabled. Returns nil when both protections are active.
+// is disabled or the target-gate posture could not be read. The target gate is
+// off by default for new tasks (direct execution), so target_gate=false and its
+// opt-out flag are normal and do not produce a startup warning. Returns nil when
+// there is nothing to report.
 func SecurityStartupWarnings(c SecurityPostureCheck) []string {
 	var warnings []string
 	mode := strings.ToLower(strings.TrimSpace(c.EgressMode))
@@ -145,17 +148,6 @@ func SecurityStartupWarnings(c SecurityPostureCheck) []string {
 	if c.TargetGatePostureUnavailable {
 		warnings = append(warnings,
 			"TARGET GATE STATUS UNKNOWN AT STARTUP: the task posture could not be read. Review task settings after database access is restored.",
-		)
-		return warnings
-	}
-	if c.TargetGateOptedOut {
-		warnings = append(warnings,
-			"TARGET GATE IS OFF BY EXPLICIT OPT-OUT AT STARTUP: one or more unfinished tasks do not require approval for declared targets. Other network controls apply separately.",
-		)
-	}
-	if c.UngatedActiveTasks > 0 {
-		warnings = append(warnings,
-			fmt.Sprintf("TARGET GATE IS OFF ON %d UNFINISHED TASK(S) AT STARTUP: declared targets for these tasks do not require target-gate approval. Other network controls apply separately.", c.UngatedActiveTasks),
 		)
 	}
 	return warnings

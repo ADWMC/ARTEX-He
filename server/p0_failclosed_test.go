@@ -83,16 +83,27 @@ func TestSecurityStartupWarnings(t *testing.T) {
 	if w := SecurityStartupWarnings(SecurityPostureCheck{EgressMode: "enforce", UngatedActiveTasks: 0}); len(w) != 0 {
 		t.Fatalf("enforce + 0 ungated tasks produced unexpected warnings: %v", w)
 	}
+	// The target gate is off by default for new tasks (direct execution), so
+	// target_gate=false and its opt-out flag must not produce startup warnings.
+	if w := SecurityStartupWarnings(SecurityPostureCheck{
+		EgressMode:         "enforce",
+		UngatedActiveTasks: 2,
+		TargetGateOptedOut: true,
+	}); len(w) != 0 {
+		t.Fatalf("gate-off default produced startup warnings: %v", w)
+	}
 	out := captureLog(t, func() {
 		LogSecurityStartupWarnings(SecurityPostureCheck{EgressMode: "monitor", UngatedActiveTasks: 2, TargetGateOptedOut: true})
 	})
-	for _, want := range []string{"SECURITY POSTURE WARNING", "EGRESS ENFORCEMENT IS OFF", "EGRESS_MODE=monitor", "TARGET GATE IS OFF ON 2 UNFINISHED TASK(S) AT STARTUP", "TARGET GATE IS OFF BY EXPLICIT OPT-OUT AT STARTUP"} {
+	for _, want := range []string{"SECURITY POSTURE WARNING", "EGRESS ENFORCEMENT IS OFF", "EGRESS_MODE=monitor"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("startup warning output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "arbitrary hosts") {
-		t.Errorf("target-gate warning overstates network access under sandbox egress:\n%s", out)
+	for _, unwanted := range []string{"TARGET GATE IS OFF", "arbitrary hosts"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("startup warning output contains unexpected %q:\n%s", unwanted, out)
+		}
 	}
 	unknown := SecurityStartupWarnings(SecurityPostureCheck{
 		EgressMode:                   "enforce",

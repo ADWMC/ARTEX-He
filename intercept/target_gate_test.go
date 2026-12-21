@@ -1204,3 +1204,40 @@ func TestTargetGateNoGrantsKeepsPinBehaviour(t *testing.T) {
 	g := newGate(t)
 	g.requests("no grants, no pins", g.check("Bash", `{"command":"curl http://192.0.2.5:8095/api"}`))
 }
+
+// CheckAssetBlocks enforces asset block rules when the target gate is off:
+// a matching target is blocked with TargetRuleBlocked and logged, without
+// opening any approval request or resolving a name.
+func TestCheckAssetBlocksWithGateOff(t *testing.T) {
+	g := newGate(t)
+	g.store.rules = []db.AssetInterceptRule{{
+		Enabled: true, Kind: "fuzzy_domain", Pattern: ".gov", Builtin: true, Note: "[built-in] Government websites (.gov)",
+	}}
+	scopes := map[string]TargetScope{
+		"no scope":               {},
+		"task scope, gate off":   {TaskID: "7", Enabled: func() bool { return false }},
+		"conversation, gate off": {ConversationID: 3},
+	}
+	for name, scope := range scopes {
+		res := g.ic.CheckAssetBlocks(context.Background(), scope, "Bash", []byte(`{"command":"curl https://app.example.gov/"}`))
+		if res.Code != TargetRuleBlocked || !strings.Contains(res.Reason, ".gov") {
+			t.Fatalf("%s: result = %+v, want TARGET_RULE_BLOCKED for .gov", name, res)
+		}
+	}
+	if len(g.store.logged) != len(scopes) {
+		t.Fatalf("logged %d denied rows, want %d", len(g.store.logged), len(scopes))
+	}
+	// A call with no blocked target passes and writes nothing.
+	before := len(g.store.logged)
+	if res := g.ic.CheckAssetBlocks(context.Background(), TargetScope{TaskID: "7"}, "Bash", []byte(`{"command":"curl https://app.example.com/"}`)); res.Code != "" {
+		t.Fatalf("unblocked target result = %+v, want pass", res)
+	}
+	if len(g.store.logged) != before {
+		t.Fatalf("an unblocked target wrote %d rows", len(g.store.logged)-before)
+	}
+	// A call with no target reads nothing and passes.
+	reads := g.store.reads
+	if res := g.ic.CheckAssetBlocks(context.Background(), TargetScope{TaskID: "7"}, "Bash", []byte(`{"command":"ls -la"}`)); res.Code != "" || g.store.reads != reads {
+		t.Fatalf("no-target call result=%+v reads=%d (was %d)", res, g.store.reads, reads)
+	}
+}

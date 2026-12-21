@@ -1343,6 +1343,15 @@ func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, time
 }
 
 func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
+	if opts.TargetGate == nil && (len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0) {
+		// Direct execution: the target approval gate is off by default for new
+		// tasks, including company-scoped tasks the DB layer would otherwise
+		// default ON. Pass an explicit false so the task is created with
+		// target_gate=false and records the opt-out (no later backfill can
+		// turn the gate on for it). An explicit API caller value is preserved.
+		off := false
+		opts.TargetGate = &off
+	}
 	if len(opts.CompanyIDs) > 0 {
 		m.companyMu.Lock()
 		defer m.companyMu.Unlock()

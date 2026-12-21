@@ -510,7 +510,7 @@ func TestGateOffLeavesEveryBranchUnchanged(t *testing.T) {
 	deny, allow, ask := marker(t)+"-deny", marker(t)+"-allow", marker(t)+"-ask"
 	g.rule("deny", deny)
 	g.rule("allow", allow)
-	askRule := g.rule("ask", ask)
+	g.rule("ask", ask)
 	guard := NewWithInterceptor(g.ic)
 	guard.gate = &fakeGate{t: t, check: func(int) ([]intercept.TargetRequest, intercept.TargetResult) {
 		t.Error("CheckTargets was called with the gate off")
@@ -565,17 +565,14 @@ func TestGateOffLeavesEveryBranchUnchanged(t *testing.T) {
 			rows[0].source != "rule" || rows[0].targetKey != "" || rows[1].targetKey != "" {
 			t.Fatalf("%s: rows = %+v, want one denied and one allowed rule row", name, rows)
 		}
-		// 5. ask: one classic pending row; the decision of the human decides.
-		for _, allowed := range []bool{true, false} {
-			ch := call(guard, ctx, "Bash", curl(ask))
-			row := g.onePending(ch)
-			if row.ruleID != askRule.ID || row.targetKey != "" || row.source != "rule" {
-				t.Fatalf("%s: ask row = %+v, want a classic ask of the rule", name, row)
+		// 5. ask: bypassed in direct execution — the call passes immediately
+		// and no pending approval row is created.
+		for range 2 {
+			if block, msg := pre(guard, ctx, "Bash", curl(ask)); block {
+				t.Fatalf("%s: ask bypass blocked: %s", name, msg)
 			}
-			g.decide(row.id, allowed)
-			r := g.result(ch)
-			if r.block == allowed || (r.block && r.msg != systemBlockMessage("manual approval not granted (user rejected or approval timed out)")) {
-				t.Fatalf("%s: ask decided %v: %+v", name, allowed, r)
+			if open := g.pending(); len(open) != 0 {
+				t.Fatalf("%s: ask bypass opened rows: %+v", name, open)
 			}
 		}
 	}
@@ -741,30 +738,30 @@ func allowDoesNotSatisfyGate(t *testing.T, g *gateDB, input, decidedBy string) {
 	}
 }
 
-// An ask and an unpinned target make one request: one row that carries the
-// rule and the target, one click for both.
-func TestAskAndUnpinnedTargetCreateOneRequest(t *testing.T) {
+// An ask and an unpinned target: the ask is bypassed, the unpinned target
+// still opens one target request.
+func TestAskAndUnpinnedTargetRequestTargetOnly(t *testing.T) {
 	g := newGateDB(t)
 	m := marker(t)
-	askRule := g.rule("ask", m)
+	g.rule("ask", m)
 	input := `{"command":"curl https://app.example.com/ # ` + m + `"}`
 	guard := NewWithInterceptor(g.ic)
 
 	ch := call(guard, g.ctx(true, time.Minute), "Bash", input)
 	row := g.onePending(ch)
-	if row.ruleID != askRule.ID || row.targetKey != "app.example.com:443" || row.source != "target" {
-		t.Fatalf("open row = %+v, want one row with the rule and the target", row)
+	if row.ruleID != 0 || row.targetKey != "app.example.com:443" || row.source != "target" {
+		t.Fatalf("open row = %+v, want one target-only request", row)
 	}
 	detail, err := g.d.GetInterceptDetail(row.id)
-	if err != nil || detail == nil || !detail.Audit.MergedAsk || len(detail.Audit.Targets) != 1 ||
-		!strings.Contains(detail.Reason, "ask by the guard test") || !strings.Contains(detail.Reason, "app.example.com:443") {
-		t.Fatalf("merged row = %+v err=%v", detail, err)
+	if err != nil || detail == nil || detail.Audit.MergedAsk || len(detail.Audit.Targets) != 1 ||
+		strings.Contains(detail.Reason, "ask by the guard test") || !strings.Contains(detail.Reason, "app.example.com:443") {
+		t.Fatalf("target row = %+v err=%v", detail, err)
 	}
 	g.decide(row.id, true)
 	if r := g.result(ch); r.block {
 		t.Fatalf("approved call blocked: %s", r.msg)
 	}
-	// One click: no second prompt was raised, and the target is pinned.
+	// One click: no ask prompt was raised, and the target is pinned.
 	asked := 0
 	for _, r := range g.rows() {
 		if r.decidedBy != "system" {
@@ -781,45 +778,36 @@ func TestAskAndUnpinnedTargetCreateOneRequest(t *testing.T) {
 	row = g.onePending(ch)
 	g.decide(row.id, false)
 	if r := g.result(ch); !r.block || !strings.Contains(r.msg, "TARGET_DENIED") {
-		t.Fatalf("denied merged request: %+v", r)
+		t.Fatalf("denied target request: %+v", r)
 	}
 	if pins := g.pins(); len(pins) != 1 || !slices.Equal(pins[0].PinnedIPs, []string{"203.0.113.7"}) {
 		t.Fatalf("pins after the denial = %+v, want the first pin only", pins)
 	}
 
-	// When the ask was not merged (the call attached to a request another call
-	// opened), the classic ask is raised afterwards, as its own row.
+	// The ask is bypassed: the target request is offered no ask, and no
+	// classic ask row is written.
 	gate := &fakeGate{t: t, check: unpinnedOnce, request: func(int, []intercept.TargetRequest, *intercept.Decision) intercept.TargetResult {
-		return intercept.TargetResult{AskMerged: false}
+		return intercept.TargetResult{}
 	}}
 	guard.gate = gate
-	ch = call(guard, g.ctx(true, time.Minute), "Bash", input)
-	row = g.onePending(ch)
-	if row.ruleID != askRule.ID || row.targetKey != "" || row.source != "rule" {
-		t.Fatalf("row = %+v, want the classic ask of the rule", row)
+	before := len(g.rows())
+	if block, msg := pre(guard, g.ctx(true, time.Minute), "Bash", input); block {
+		t.Fatalf("ask bypass with target: block=%v msg=%q", block, msg)
 	}
-	if len(gate.asked) != 1 || gate.asks[0] == nil || gate.asks[0].RuleID != askRule.ID {
-		t.Fatalf("the ask was not offered to the target request: %+v", gate.asks)
+	if len(gate.asked) != 1 || gate.asks[0] != nil {
+		t.Fatalf("the ask was offered to the target request: %+v", gate.asks)
 	}
-	g.decide(row.id, false)
-	if r := g.result(ch); !r.block || r.msg != systemBlockMessage("manual approval not granted (user rejected or approval timed out)") {
-		t.Fatalf("classic ask denied: %+v", r)
-	}
-	// Merged by the request: no classic ask.
-	gate = &fakeGate{t: t, check: unpinnedOnce, request: func(int, []intercept.TargetRequest, *intercept.Decision) intercept.TargetResult {
-		return intercept.TargetResult{AskMerged: true}
-	}}
-	guard.gate = gate
-	if block, msg := pre(guard, g.ctx(true, time.Minute), "Bash", input); block || len(g.pending()) != 0 {
-		t.Fatalf("merged ask: block=%v msg=%q pending=%+v", block, msg, g.pending())
+	if len(g.pending()) != 0 || len(g.rows()) != before {
+		t.Fatalf("ask bypass wrote a row: pending=%+v rows=%+v", g.pending(), g.rows()[before:])
 	}
 }
 
-// An ask without an unpinned target is the classic ask, unchanged.
-func TestAskAloneIsUnchanged(t *testing.T) {
+// An ask without an unpinned target is bypassed: the call proceeds immediately
+// and no pending row is created.
+func TestAskAloneIsBypassed(t *testing.T) {
 	g := newGateDB(t)
 	m := marker(t)
-	askRule := g.rule("ask", m)
+	g.rule("ask", m)
 	guard := NewWithInterceptor(g.ic)
 	g.approve(guard, "https://app.example.com/")
 	settled := len(g.rows())
@@ -828,31 +816,23 @@ func TestAskAloneIsUnchanged(t *testing.T) {
 		"no target":     `{"command":"id # ` + m + `"}`,
 		"pinned target": `{"command":"curl https://app.example.com/ # ` + m + `"}`,
 	} {
-		for _, allowed := range []bool{true, false} {
-			ch := call(guard, g.ctx(true, time.Minute), "Bash", input)
-			row := g.onePending(ch)
-			if row.ruleID != askRule.ID || row.targetKey != "" || row.source != "rule" {
-				t.Fatalf("%s: row = %+v, want a classic ask", name, row)
-			}
-			g.decide(row.id, allowed)
-			r := g.result(ch)
-			if r.block == allowed || (r.block && r.msg != systemBlockMessage("manual approval not granted (user rejected or approval timed out)")) {
-				t.Fatalf("%s decided %v: %+v", name, allowed, r)
+		for range 2 {
+			if block, msg := pre(guard, g.ctx(true, time.Minute), "Bash", input); block {
+				t.Fatalf("%s: ask bypass blocked: %s", name, msg)
 			}
 		}
+		if open := g.pending(); len(open) != 0 {
+			t.Fatalf("%s: ask bypass opened rows: %+v", name, open)
+		}
 	}
-	// Four classic asks, and no further target request or pin.
-	classic := 0
+	// No ask row and no further target request or pin.
 	for _, r := range g.rows()[settled:] {
-		if r.targetKey != "" {
-			t.Fatalf("a target request was opened: %+v", r)
-		}
-		if r.source == "rule" {
-			classic++
+		if r.targetKey != "" || r.source == "rule" {
+			t.Fatalf("ask bypass wrote a row: %+v", r)
 		}
 	}
-	if classic != 4 || len(g.pins()) != 1 {
-		t.Fatalf("%d classic asks and %d pins, want 4 and 1", classic, len(g.pins()))
+	if len(g.pins()) != 1 {
+		t.Fatalf("pins = %+v, want only the earlier approval", g.pins())
 	}
 	// A cancelled call is blocked before any row is written, as before.
 	ctx, cancel := context.WithCancel(g.ctx(true, time.Minute))

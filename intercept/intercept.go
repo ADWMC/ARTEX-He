@@ -641,6 +641,11 @@ type Decision struct {
 	// the built-in approval of a persistent change. Only an operator decides
 	// it, in a Turbo task too.
 	HumanOnly bool
+	// PossibleDeny marks an ask that stands for a deny argv rule which may
+	// match a command whose program is only known when it runs (see
+	// possibleArgvDecision). Callers that bypass approval waits must still
+	// treat it as a deny rather than letting the call through.
+	PossibleDeny bool
 }
 
 // --- LLM fallback judge ---
@@ -1038,6 +1043,7 @@ func possibleArgvDecision(r compiledRule) Decision {
 	if r.Action == "deny" {
 		d.Action = "ask"
 		d.TimeoutAction = "deny"
+		d.PossibleDeny = true
 	}
 	d.Message = "intercept rule [" + r.Name + "] may match this command: part of it is only known when it runs, manual approval required"
 	return d

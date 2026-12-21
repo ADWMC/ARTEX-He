@@ -388,4 +388,38 @@ func TestActionRankOrdersDenyAskAllow(t *testing.T) {
 	}
 }
 
+// Direct execution: an ask rule no longer blocks the call waiting for an
+// operator; it passes at once and is recorded as allowed.
+func TestAskRuleIsBypassed(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{{
+		ID: 1, Name: "ask marker", Enabled: true, Priority: 50,
+		MatchTarget: "tool_input", MatchType: "string", Action: "ask",
+		Pattern: "ask-marker", Message: "approve marker",
+	}})
+	g := NewWithInterceptor(ic)
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"echo ask-marker"}`); block {
+		t.Fatalf("ask rule blocked direct execution: %s", msg)
+	}
+	if audit := g.Audit(); len(audit) != 1 || audit[0].Action != "allow" {
+		t.Fatalf("audit = %+v, want one allow entry", audit)
+	}
+}
+
+// An ask standing for a deny argv rule that may match is still a deny rule:
+// bypassing approvals must not let the call through.
+func TestPossibleDenyArgvRuleStillBlocks(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{{
+		ID: 1, Name: "deny nmap", Enabled: true, Priority: 50,
+		MatchTarget: "tool_input", MatchType: "argv", Action: "deny", Pattern: `["nmap"]`,
+		Message: "nmap is forbidden",
+	}})
+	g := NewWithInterceptor(ic)
+	block, msg := pre(g, context.Background(), "Bash", `{"command":"\"$TOOL\" -sV x.example"}`)
+	if !block || !strings.Contains(msg, "may match this command") {
+		t.Fatalf("possible deny: block=%v msg=%q, want a block", block, msg)
+	}
+}
+
 var _ = hook.PreToolUse
