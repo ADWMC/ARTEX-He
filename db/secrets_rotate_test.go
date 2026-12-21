@@ -120,46 +120,62 @@ func TestRotateSecretKeyAtomicallyReencryptsAndInvalidatesSessions(t *testing.T)
 	}
 }
 
-func TestTaskTargetGateDefaultsOnWhenScoped(t *testing.T) {
+func TestTaskTargetGateDefaultsOffWhenScoped(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
 		SkipPGUnavailable(t, err)
 	}
 	defer d.Close()
 
-	// Unscoped task defaults OFF.
+	checkStored := func(name string, task *Task, wantGate, wantOptOut bool) {
+		t.Helper()
+		var gate, optOut bool
+		if err := d.QueryRow(`SELECT target_gate, target_gate_opt_out FROM tasks WHERE id=$1`, task.ID).Scan(&gate, &optOut); err != nil {
+			t.Fatalf("%s: query task: %v", name, err)
+		}
+		if task.TargetGate != wantGate || gate != wantGate {
+			t.Fatalf("%s: TargetGate=%v stored=%v, want %v", name, task.TargetGate, gate, wantGate)
+		}
+		if optOut != wantOptOut {
+			t.Fatalf("%s: target_gate_opt_out=%v, want %v", name, optOut, wantOptOut)
+		}
+	}
+	on, off := true, false
+
+	// Unscoped task defaults OFF and is not an explicit opt-out.
 	unscoped, err := d.CreateTaskWithOptions("unscoped", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(unscoped.ID) })
-	if unscoped.TargetGate {
-		t.Fatal("unscoped task unexpectedly defaulted TargetGate=true")
-	}
+	checkStored("unscoped default", unscoped, false, false)
 
-	// Task scoped with InterceptRules defaults ON.
+	// Task scoped with InterceptRules also defaults OFF, not an explicit opt-out.
 	rules := []TaskInterceptRuleInput{{Enabled: true, Action: "allow", Kind: "exact_domain", Pattern: "scoped.example.test"}}
 	byRules, err := d.CreateTaskWithOptions("scoped-rules", "goal", TaskCreateOptions{InterceptRules: rules})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(byRules.ID) })
-	if !byRules.TargetGate {
-		t.Fatal("task with InterceptRules should default TargetGate=true")
-	}
+	checkStored("scoped rules default", byRules, false, false)
 
-	// Explicit opt-out on scoped task turns TargetGate OFF.
-	off := false
+	// An explicit true pointer still turns the gate ON.
+	gated, err := d.CreateTaskWithOptions("scoped-gated", "goal", TaskCreateOptions{InterceptRules: rules, TargetGate: &on})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(gated.ID) })
+	checkStored("scoped explicit on", gated, true, false)
+
+	// Explicit false on a scoped task is an explicit opt-out and stays OFF.
 	optedOut, err := d.CreateTaskWithOptions("scoped-optout", "goal", TaskCreateOptions{InterceptRules: rules, TargetGate: &off})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(optedOut.ID) })
-	if optedOut.TargetGate {
-		t.Fatal("explicit TargetGate=false opt-out on scoped task was ignored")
-	}
+	checkStored("scoped explicit off", optedOut, false, true)
 
-	// Task scoped with CompanyIDs defaults ON.
+	// Task scoped with CompanyIDs also defaults OFF.
 	compName := fmt.Sprintf("Scoped Target Gate Co %d", time.Now().UnixNano())
 	compID, _, _, _, _, err := d.Companies().CreateCompanyWithScope(compName, "", []ScopeInput{{Kind: "domain", Value: "co.example.test"}}, "test", true)
 	if err != nil {
@@ -171,7 +187,5 @@ func TestTaskTargetGateDefaultsOnWhenScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.DeleteTask(byCompany.ID) })
-	if !byCompany.TargetGate {
-		t.Fatal("task with CompanyIDs should default TargetGate=true")
-	}
+	checkStored("scoped company default", byCompany, false, false)
 }

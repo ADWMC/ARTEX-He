@@ -56,6 +56,12 @@ var artifactCommandHelperPattern = artifactLoaderPattern(
 	`(?:\bcredential_process\b|\bProxyCommand\b|(?-i:-o\s*ProxyCommand\b)|\bKUBECONFIG\s*=|\bkubectl\b.{0,200}?(?-i:--kubeconfig\b)|\bgit\s+config\b.{0,160}?\balias\.)`,
 )
 
+// seedDefaultInterceptRulesV7 inserts the target-artifact ask rules. Under the
+// built-in rule policy they are seeded DISABLED (enabled=false) so a fresh database
+// has the rows without prompting on every loader call; an operator can enable them
+// in the console. The insert leaves a rule the operator already created under the
+// same name in place, and the settings flag keeps a later delete or toggle from
+// being undone on restart.
 func (d *DB) seedDefaultInterceptRulesV7() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v7"); v == "done" {
 		return nil
@@ -85,7 +91,7 @@ func (d *DB) seedDefaultInterceptRulesV7() error {
 	for _, r := range rules {
 		if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-SELECT $1, true, 70, 'tool_input', 'regex', $2, 'ask', $3, true, 1800, 'deny'
+SELECT $1, false, 70, 'tool_input', 'regex', $2, 'ask', $3, true, 1800, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 			r.name, r.pattern, r.message,
 		); err != nil {

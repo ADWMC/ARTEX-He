@@ -21,11 +21,15 @@ func TestSeedPersistenceApprovalRulesIsIdempotent(t *testing.T) {
 	}
 	for _, name := range names {
 		var n int
-		if err := d.QueryRow(`SELECT count(*) FROM intercept_rules WHERE name = $1`, name).Scan(&n); err != nil {
+		var enabled bool
+		if err := d.QueryRow(`SELECT count(*), COALESCE(bool_or(enabled), false) FROM intercept_rules WHERE name = $1`, name).Scan(&n, &enabled); err != nil {
 			t.Fatal(err)
 		}
 		if n != 1 {
 			t.Errorf("%q: %d rows, want 1", name, n)
+		}
+		if enabled {
+			t.Errorf("%q: enabled=true, want the built-in ask seeded disabled", name)
 		}
 	}
 	if v, _, _ := d.GetSetting("intercept_persistence_rules_v1"); v != "done" {

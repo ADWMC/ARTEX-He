@@ -387,6 +387,9 @@ ON CONFLICT (name) DO NOTHING`,
 	if err := d.seedDefaultInterceptRulesV7(); err != nil {
 		return fmt.Errorf("seed intercept rules v7: %w", err)
 	}
+	if err := d.seedDefaultInterceptRulesV8(); err != nil {
+		return fmt.Errorf("seed intercept rules v8: %w", err)
+	}
 	if err := d.seedDefaultAssetInterceptRules(); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
@@ -547,9 +550,17 @@ const jsDeleteMethodPattern = `(?i)axios\.delete\s*\(|method\\?['"]?\s*[:=]\s*\\
 // row that still carries it.
 const oldJSDeleteMethodPattern = `(?i)axios\.delete\s*\(|method\s*[:=]\s*['"]DELETE['"]`
 
-// seedDefaultInterceptRules inserts built-in safety intercept rules once on
+// seedDefaultInterceptRules inserts the v1 built-in intercept rules once on
 // first startup. The seed is gated by a settings flag so user edits (disable,
 // delete, re-order) are never overwritten on subsequent restarts.
+//
+// Under the built-in rule policy, the host anti-destruction rules ship enabled,
+// while the recursive `rm -rf` rule and the database-destructive / destructive-
+// HTTP deny rules ship DISABLED: they false-positive on ordinary penetration
+// testing (`rm -rf ./tmp`, SQLi `DROP`/`TRUNCATE` probes, DELETE endpoints on an
+// authorized target). The rows stay present, disabled, so an operator can enable
+// them in the console. seedDefaultInterceptRulesV8 turns the same rows off on
+// databases that already ran this seed.
 func (d *DB) seedDefaultInterceptRules() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v1"); v == "done" {
 		return nil
@@ -562,6 +573,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 		action   string
 		message  string
 		priority int
+		enabled  bool
 	}
 	rules := []rule{
 		// ── System-destructive commands (priority 100) ───────────────────────
@@ -573,6 +585,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Recursive force delete is forbidden (rm -rf / rm --recursive); it can permanently damage the system or the target machine environment",
 			priority: 100,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] Delete critical system directories",
@@ -582,6 +595,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Deleting critical system paths is forbidden",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Disk formatting mkfs",
@@ -591,6 +605,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Formatting disks is forbidden (mkfs)",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Overwrite disk device dd",
@@ -600,6 +615,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Using dd to overwrite disk devices is forbidden",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Fork bomb",
@@ -609,6 +625,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Executing a fork bomb is forbidden",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Shutdown / reboot",
@@ -618,6 +635,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Executing shutdown or reboot commands is forbidden",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Kill all processes",
@@ -627,6 +645,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "kill -9 -1 or killall -9 is forbidden (kills all processes)",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Disk wipe shred / wipe",
@@ -636,6 +655,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Running shred/wipe erasure against disk devices is forbidden",
 			priority: 100,
+			enabled:  true,
 		},
 		{
 			name:     "[built-in] Flush firewall rules",
@@ -645,8 +665,11 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Flushing firewall rules is forbidden (iptables -F / nft flush)",
 			priority: 100,
+			enabled:  true,
 		},
 		// ── Database-destructive operations (priority 90) ────────────────────
+		// Shipped disabled: these match legitimate SQLi probes and lab-target
+		// PoCs (DROP/TRUNCATE against an authorized database).
 		{
 			name:     "[built-in] SQL DROP DATABASE / TABLE / SCHEMA",
 			target:   "tool_input",
@@ -655,6 +678,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "DROP operations are forbidden; they can irreversibly destroy database objects",
 			priority: 90,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] SQL TRUNCATE",
@@ -664,6 +688,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "TRUNCATE is forbidden; it can wipe all data in a table",
 			priority: 90,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] MongoDB drop / dropDatabase",
@@ -673,6 +698,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "MongoDB drop operations are forbidden",
 			priority: 90,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] Redis FLUSHALL / FLUSHDB",
@@ -682,12 +708,15 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Redis FLUSHALL / FLUSHDB is forbidden; it can wipe all cached data",
 			priority: 90,
+			enabled:  false,
 		},
 		// ── Destructive HTTP requests (priority 80) ──────────────────────────
 		// The three common ways an Agent sends a DELETE request:
 		//   1. curl -X DELETE / --request DELETE (run directly by the Bash tool or written into a script)
 		//   2. Python HTTP client .delete() method
 		//   3. method: 'DELETE' / method="DELETE" in JS/generic scripts
+		// Shipped disabled: pentest work routinely sends DELETE requests to the
+		// authorized target, so these rules false-positive on normal testing.
 		{
 			name:     "[built-in] curl / wget sending DELETE requests",
 			target:   "tool_input",
@@ -696,6 +725,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Sending HTTP DELETE requests via curl/wget is forbidden; it may delete data on the target system",
 			priority: 80,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)",
@@ -705,6 +735,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Sending DELETE requests with Python HTTP clients is forbidden",
 			priority: 80,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)",
@@ -714,6 +745,7 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Declaring and sending HTTP DELETE requests in scripts is forbidden",
 			priority: 80,
+			enabled:  false,
 		},
 		{
 			name:     "[built-in] Bulk clear / wipe endpoint paths",
@@ -723,14 +755,15 @@ func (d *DB) seedDefaultInterceptRules() error {
 			action:   "deny",
 			message:  "Calling bulk-clear or destroy-style endpoints is forbidden (/clear /wipe /flush /purge etc.)",
 			priority: 80,
+			enabled:  false,
 		},
 	}
 	for _, r := range rules {
 		if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, true, $2, $3, $4, $5, $6, $7, false, 60, 'deny')
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, false, 60, 'deny')
 ON CONFLICT DO NOTHING`,
-			r.name, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
+			r.name, r.enabled, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
 		); err != nil {
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
@@ -756,7 +789,8 @@ ON CONFLICT DO NOTHING`,
 // What stays open: a writer that is not a redirect (tee /dev/sda, cp),
 // other block devices (/dev/dm-0, /dev/md0, /dev/loop0, /dev/mapper,
 // /dev/disk/by-id), a JSON-escaped > (\u003e) or otherwise encoded text, and
-// non-shell interpreters.
+// non-shell interpreters. The rm alternative requires an absolute path after
+// the flags (`\s+/`), so a harmless relative `rm -rf ./tmp` does not match.
 const destructiveSystemCommandsPattern = `(?i)\b(?:rm\s+(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*)\s+/|mkfs|dd\s+if=|shutdown|reboot)|:\(\)\s*\{|>[|&]?\s*(?:\\?"|')?/dev/(?:(?:sd[a-z]{1,3}|x?vd[a-z]{1,2}|hd[a-z])\d*\b|nvme\d|mmcblk\d)`
 
 // v4DestructiveSystemCommandsPattern is the text the v4 seed wrote before the
@@ -916,6 +950,11 @@ ON CONFLICT DO NOTHING`,
 // /delete-user do. destroy is re-covered here because v1's rule does not allow a
 // suffix (/destroyAll was missed).
 //
+// Under the built-in rule policy the rule is seeded DISABLED (enabled=false): it
+// false-positives on ordinary delete-style endpoints during authorized testing. The
+// row stays present so an operator can enable it; seedDefaultInterceptRulesV8
+// disables it on databases that already ran this seed.
+//
 // Exported as a package const only so the seeded regex is unit-testable without a DB.
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
@@ -926,7 +965,7 @@ func (d *DB) seedDefaultInterceptRulesV3() error {
 	const name = "[built-in] Delete-style endpoint paths"
 	if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-SELECT $1, true, 80, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
+SELECT $1, false, 80, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		name,
 		deleteEndpointPathPattern,
@@ -971,6 +1010,11 @@ func (d *DB) seedDefaultInterceptRulesV4() error {
 // Priority 75 keeps it below every built-in deny rule: the first matching rule
 // decides, so an ask above them would turn `curl -XDELETE ... | sh` from a deny
 // into an ask.
+//
+// Under the built-in rule policy the rule is seeded DISABLED (enabled=false): the
+// built-in approval asks are opt-in now. The row stays present so an operator can
+// enable it; seedDefaultInterceptRulesV8 disables it on databases that already ran
+// this seed.
 func (d *DB) seedDefaultInterceptRulesV5() error {
 	if v, _, _ := d.GetSetting("intercept_default_rules_v5"); v == "done" {
 		return nil
@@ -978,7 +1022,7 @@ func (d *DB) seedDefaultInterceptRulesV5() error {
 	const name = "[built-in] Pipe into a shell"
 	if _, err := d.Exec(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-SELECT $1, true, 75, 'tool_input', 'regex', $2, 'ask', $3, true, 1800, 'deny'
+SELECT $1, false, 75, 'tool_input', 'regex', $2, 'ask', $3, true, 1800, 'deny'
 WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 		name,
 		pipeIntoShellPattern,
@@ -1017,4 +1061,57 @@ func (d *DB) seedDefaultInterceptRulesV6() error {
 		}
 	}
 	return d.SetSetting("intercept_default_rules_v6", "done")
+}
+
+// disabledBuiltinInterceptRuleNames lists the built-in intercept rules that ship
+// disabled under the built-in rule policy (Option 1): the approval asks, and the
+// deny rules that false-positive on authorized penetration testing (DELETE
+// requests/endpoints, SQL DROP/TRUNCATE, MongoDB/Redis wipes, and recursive
+// `rm -rf`). The v1-v7 and persistence seeds insert these rows disabled on a
+// fresh database; seedDefaultInterceptRulesV8 turns them off on a database that
+// already ran those seeds. Matching is by exact built-in name, so a user-created
+// rule is never touched, and a row the operator deleted is not recreated.
+var disabledBuiltinInterceptRuleNames = []string{
+	// Persistent-change approval asks (intercept_persistence_rules_v1).
+	"[built-in] Persistent change: custom tool",
+	"[built-in] Persistent change: MCP server",
+	"[built-in] Persistent change: skill",
+	// Pipe-into-a-shell approval ask (intercept_default_rules_v5).
+	"[built-in] Pipe into a shell",
+	// Target-artifact approval asks (intercept_default_rules_v7).
+	"[built-in] Unsafe deserialization",
+	"[built-in] Python import path from the workspace",
+	"[built-in] Install from a target path or index",
+	"[built-in] Workspace command helper",
+	// False-positive deny rules (intercept_default_rules_v1/v3).
+	"[built-in] Recursive force delete rm -rf",
+	"[built-in] SQL DROP DATABASE / TABLE / SCHEMA",
+	"[built-in] SQL TRUNCATE",
+	"[built-in] MongoDB drop / dropDatabase",
+	"[built-in] Redis FLUSHALL / FLUSHDB",
+	"[built-in] curl / wget sending DELETE requests",
+	"[built-in] Python HTTP client DELETE (requests/httpx/aiohttp)",
+	"[built-in] Declaring the HTTP DELETE method in scripts (JS/generic)",
+	"[built-in] Bulk clear / wipe endpoint paths",
+	"[built-in] Delete-style endpoint paths",
+}
+
+// seedDefaultInterceptRulesV8 applies the built-in rule policy to databases that
+// already ran v1-v7 and the persistence seed: the rules in
+// disabledBuiltinInterceptRuleNames are set to enabled=false by exact built-in
+// name. The host anti-destruction rules and the asset block rules are left
+// alone, a rule the operator already disabled stays disabled, a deleted rule is
+// not recreated, and user-created rules are untouched. Own flag so the update
+// runs once; no flag is set for a fresh database beyond this seed's own, since
+// the v1-v7 literals already insert the rows disabled.
+func (d *DB) seedDefaultInterceptRulesV8() error {
+	if v, _, _ := d.GetSetting("intercept_default_rules_v8"); v == "done" {
+		return nil
+	}
+	for _, name := range disabledBuiltinInterceptRuleNames {
+		if _, err := d.Exec(`UPDATE intercept_rules SET enabled=false WHERE name=$1 AND enabled`, name); err != nil {
+			return fmt.Errorf("rule %q: %w", name, err)
+		}
+	}
+	return d.SetSetting("intercept_default_rules_v8", "done")
 }
