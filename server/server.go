@@ -33,6 +33,7 @@ import (
 	"github.com/Autumn-27/artex/llmpolicy"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/pluginrt"
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/server/perm"
 	"github.com/Autumn-27/artex/traffic"
@@ -68,6 +69,7 @@ type Server struct {
 	sandboxClient SandboxClient // result of the startup isolation self-test (isolation.go); zero when not run
 
 	chatBridges *chatBridgeRunner // inbound chat bridges (issue #5); nil without PostgreSQL
+	plugins     *pluginrt.Runtime // optional in-process plugin runtime
 
 	// browser is the shared Chromium the operator can watch and take over
 	// (sharedbrowser.go); nil when turned off (-shared-browser=false).
@@ -247,6 +249,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()
+	s.initPlugins()
 	// Circuit-breaker thresholds/cooldowns are hot parameters on the failure path; push the global retry policy to the Registry once at startup,
 	// and again on every policy save (saveLLMRetryPolicy).
 	s.applyRetryPolicy()
@@ -1218,6 +1221,13 @@ func (s *Server) apiRoutes() *apiMux {
 	s.handle(mux, "GET /api/intercept/judge", perm.Authenticated, s.interceptGetJudgeConfig)
 	s.handle(mux, "PUT /api/intercept/judge", perm.Authenticated, s.interceptSetJudgeConfig)
 	s.handle(mux, "GET /api/intercept/judge/usage", perm.Authenticated, s.interceptJudgeUsage) // cumulative token usage of fallback approval
+
+	// plugin runtime management
+	s.handle(mux, "GET /api/plugins", perm.Authenticated, s.pluginList)
+	s.handle(mux, "PUT /api/plugins/{id}", perm.Authenticated, s.pluginUpdate)
+	s.handle(mux, "POST /api/plugins/safe-mode", perm.Authenticated, s.pluginSafeMode)
+	s.handle(mux, "PUT /api/tasks/{id}/plugins", perm.Authenticated, s.taskPluginsUpdate)
+	s.handle(mux, "GET /api/plugins/traces", perm.Authenticated, s.pluginTraces)
 
 	return mux
 }

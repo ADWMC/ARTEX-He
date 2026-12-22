@@ -12,8 +12,17 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/pluginrt"
 	"github.com/Autumn-27/norma/llm"
 )
+
+var poolPlugins atomic.Pointer[pluginrt.Runtime]
+
+// SetPluginRuntime installs (or with nil removes) the plugin runtime used by
+// llm.route_select hooks inside Pool.order.
+func SetPluginRuntime(rt *pluginrt.Runtime) {
+	poolPlugins.Store(rt)
+}
 
 // Member is one LLM profile in the chain, already built into a provider (wrapped
 // with the recorder by the caller, so a failed attempt is still recorded under
@@ -200,7 +209,54 @@ func (p *Pool) order(req llm.CompletionRequest) []*Member {
 	if len(open) == 0 {
 		return p.members[:1] // last resort: probe the head rather than stall
 	}
-	return rotateGroups(open, p.rr.Add(1)-1)
+	ordered := rotateGroups(open, p.rr.Add(1)-1)
+	if rt := poolPlugins.Load(); rt != nil {
+		ordered = applyRouteSelectHook(rt, est, ordered)
+	}
+	return ordered
+}
+
+// applyRouteSelectHook lets plugins reorder or filter already-eligible members
+// while enforcing two hard invariants: plugins cannot re-introduce ineligible
+// members (cooling-off or over-window), and an empty result falls back to ordered[:1].
+func applyRouteSelectHook(rt *pluginrt.Runtime, est int, ordered []*Member) []*Member {
+	cands := make([]pluginrt.RouteCandidate, len(ordered))
+	byID := make(map[int64]*Member, len(ordered))
+	for i, m := range ordered {
+		cands[i] = pluginrt.RouteCandidate{
+			ID:           m.ID,
+			Name:         m.Name,
+			Model:        m.Model,
+			Format:       m.Format,
+			Rank:         m.Rank,
+			WindowTokens: m.WindowTokens,
+		}
+		byID[m.ID] = m
+	}
+	res, err := pluginrt.RunWaterfall(rt, context.Background(), pluginrt.GlobalScope, pluginrt.HookRouteSelect, pluginrt.RouteSelection{
+		EstimatedInput: est,
+		Candidates:     cands,
+	})
+	if err != nil {
+		return ordered
+	}
+	if len(res.Candidates) == 0 {
+		return ordered[:1]
+	}
+	seen := make(map[int64]bool, len(res.Candidates))
+	out := make([]*Member, 0, len(res.Candidates))
+	for _, c := range res.Candidates {
+		m, ok := byID[c.ID]
+		if !ok || seen[c.ID] {
+			continue
+		}
+		seen[c.ID] = true
+		out = append(out, m)
+	}
+	if len(out) == 0 {
+		return ordered[:1]
+	}
+	return out
 }
 
 // rotateGroups rotates each run of equal-ranked members by n, so profiles sharing

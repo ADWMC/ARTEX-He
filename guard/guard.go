@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/pluginrt"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -41,6 +42,25 @@ type Guard struct {
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no audit ring
 	gate        targetGate             // the target gate; nil without an interceptor
+	plugins     *pluginrt.Runtime      // optional; runs tool.pre_use strictly inside safety floors
+}
+
+// SetPluginRuntime attaches (or with nil clears) the plugin runtime for tool.pre_use.
+// Plugin hooks always run after built-in deny rules, asset blocks, and explicit target pins.
+func (g *Guard) SetPluginRuntime(rt *pluginrt.Runtime) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.plugins = rt
+	g.mu.Unlock()
+}
+
+func (g *Guard) pluginRuntime() *pluginrt.Runtime {
+	g.mu.Lock()
+	rt := g.plugins
+	g.mu.Unlock()
+	return rt
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -199,7 +219,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 				return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
 			}
 		}
-		return hook.Result{}
+		return g.runPluginPreUse(ctx, scope, ev, cmd)
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
 	// The inner call is considered first; the wrapper's own rules follow. The
@@ -262,6 +282,27 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 		if res.Code != "" {
 			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
 		}
+	}
+	return g.runPluginPreUse(ctx, scope, ev, cmd)
+}
+
+func (g *Guard) runPluginPreUse(ctx context.Context, scope intercept.TargetScope, ev hook.Event, cmd string) hook.Result {
+	rt := g.pluginRuntime()
+	if rt == nil {
+		return hook.Result{}
+	}
+	taskID, _ := strconv.ParseInt(scope.TaskID, 10, 64)
+	draft, err := pluginrt.RunWaterfall(rt, ctx, pluginrt.TaskScope(taskID), pluginrt.HookToolPreUse, pluginrt.ToolCallDraft{
+		TaskID:   taskID,
+		ToolName: ev.ToolName,
+		Input:    ev.Input,
+	})
+	if err == nil && draft.Blocked {
+		reason := draft.Reason
+		if reason == "" {
+			reason = "blocked by plugin"
+		}
+		return g.block(ev.ToolName, reason, cmd)
 	}
 	return hook.Result{}
 }
