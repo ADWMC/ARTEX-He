@@ -32,11 +32,12 @@ type pluginProvider struct {
 }
 
 func (p *pluginProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	sid := transcript.SessionIDFrom(ctx)
+	recordParentPrefixSnapshot(sid, req)
 	rt := providerPlugins.Load()
 	if rt == nil {
 		return p.inner.Complete(ctx, req)
 	}
-	sid := transcript.SessionIDFrom(ctx)
 	runInfo := RunInfoFrom(ctx)
 	scope := pluginrt.TaskScope(runInfo.TaskID)
 	fireLLMRequestHook(rt, ctx, scope, runInfo.TaskID, sid, p.model, req)
@@ -58,11 +59,12 @@ func (p *pluginProvider) Complete(ctx context.Context, req llm.CompletionRequest
 }
 
 func (p *pluginProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	sid := transcript.SessionIDFrom(ctx)
+	recordParentPrefixSnapshot(sid, req)
 	rt := providerPlugins.Load()
 	if rt == nil {
 		return p.inner.Stream(ctx, req)
 	}
-	sid := transcript.SessionIDFrom(ctx)
 	runInfo := RunInfoFrom(ctx)
 	scope := pluginrt.TaskScope(runInfo.TaskID)
 	fireLLMRequestHook(rt, ctx, scope, runInfo.TaskID, sid, p.model, req)

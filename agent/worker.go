@@ -864,6 +864,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// Experimental: when on, noa takes over context compression (archives persist under <workDir>/noa/<SessionID>).
 	noaSession := WorkerSessionID(ts.ID(), intent.ID)
 	enableNoa(&opts, w.noaEnabledFn, w.workDir, noaSession, noaWarn(noaSession))
+	enableCompactV2(&opts, w.prov, opts.SessionID, w.compactionWindow(), noaWarn(opts.SessionID))
 	ctx = attachSideCapture(ctx, &opts)
 	s := newSession(opts)
 	defer s.Close() // release the session's background-task manager (temp dir + processes)
