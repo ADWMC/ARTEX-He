@@ -67,24 +67,23 @@ func TestDeferredSystem_IncludesSkillIndex(t *testing.T) {
 	}
 }
 
-// The cached-prefix path assembles the same text in two segments; the split must
-// stay byte-identical to the unsplit prompt, index included, or sibling workers
-// lose the shared prefix they are supposed to share.
+// The cached-prefix path places task-static blocks (guidance, skill index,
+// deferred tool list) in segment [0] before DynamicBoundary=1 so parallel
+// sibling workers share them; per-intent volatile text stays in segment [1].
 func TestAssembleWorkerSystem_SkillIndexKeepsSplitIdentical(t *testing.T) {
 	def := DeferredInfo{
 		FindingGuidance: "\n\nGUIDANCE",
 		SkillIndex:      SkillIndexBlock([]string{"api-recon", "web-authz-testing"}),
 		GlobalNames:     []string{"mcp__browser__navigate"},
 	}
-	unsplit, _ := deferredSystem("STATIC"+"\n\nDYN", def)
 	split, boundary := assembleWorkerSystem("STATIC", "\n\nDYN", def, true)
-	if boundary != 1 {
-		t.Fatalf("boundary=%d want 1", boundary)
+	if boundary != 1 || len(split) != 2 {
+		t.Fatalf("boundary=%d len=%d want (1, 2)", boundary, len(split))
 	}
-	if got, want := strings.Join(split, "\n\n"), strings.Join(unsplit, "\n\n"); got != want {
-		t.Fatalf("split prompt differs from unsplit:\n--- split\n%s\n--- unsplit\n%s", got, want)
+	if !strings.Contains(split[0], "api-recon") || !strings.Contains(split[0], "GUIDANCE") || !strings.Contains(split[0], "mcp__browser__navigate") {
+		t.Fatalf("task-static blocks must land in static[0]:\n%s", split[0])
 	}
-	if !strings.Contains(split[1], "api-recon") {
-		t.Fatalf("index must land in the dynamic segment:\n%s", split[1])
+	if strings.Contains(split[1], "api-recon") || strings.TrimSpace(split[1]) != "DYN" {
+		t.Fatalf("dynamic[1] must contain only volatile tail, got:\n%s", split[1])
 	}
 }

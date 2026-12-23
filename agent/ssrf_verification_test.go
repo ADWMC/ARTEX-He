@@ -48,8 +48,12 @@ func TestSSRFVerificationPolicyAllRolesAndCacheSplit(t *testing.T) {
 			if role == "worker" {
 				static, tail := workerSystemParts("", "", "/data", "/work")
 				split, b := assembleWorkerSystem(static, tail, def, true)
-				if b != 1 || strings.Join(split, "\n\n") != joined {
-					t.Fatal("cache split dropped/reordered policy")
+				splitJoined := strings.Join(split, "\n\n")
+				if b != 1 || len(split) != 2 ||
+					strings.Count(splitJoined, "**SSRF verification policy**") != 1 ||
+					strings.Count(splitJoined, "**DNSLog / OAST policy**") != 1 ||
+					!strings.Contains(split[0], "**SSRF verification policy**") {
+					t.Fatal("cache split must keep SSRF and DNSLog policies once inside static[0]")
 				}
 			}
 		})

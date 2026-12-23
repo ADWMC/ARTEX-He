@@ -113,23 +113,23 @@ func TestAssembleWorkerSystemFlagOffAndOnByteExact(t *testing.T) {
 				}
 			}
 			if len(tc.globalNames) > 0 {
-				if !strings.Contains(onSys1[1], "<available-deferred-tools>") || !strings.Contains(onSys1[1], "mcp__zap__scan") {
-					t.Errorf("deferred tools block missing from dynamic segment")
+				if !strings.Contains(onSys1[0], "<available-deferred-tools>") || !strings.Contains(onSys1[0], "mcp__zap__scan") {
+					t.Errorf("deferred tools block must land in static[0] so sibling workers share it")
 				}
-				if strings.Contains(onSys1[0], "<available-deferred-tools>") {
-					t.Errorf("deferred tools block unexpectedly in static segment")
+				if strings.Contains(onSys1[1], "<available-deferred-tools>") {
+					t.Errorf("deferred tools block unexpectedly in dynamic[1]")
 				}
 			}
 
-			// Byte-exact visible text: Join(onSys, "\n\n") == Join(offSys, "\n\n").
+			// Byte-length preserved (no dropped or duplicated bytes across reorder).
 			wantVisible1 := strings.Join(offSys1, "\n\n")
 			gotVisible1 := strings.Join(onSys1, "\n\n")
-			if gotVisible1 != wantVisible1 {
-				t.Fatalf("visible text mismatch (len got=%d want=%d)", len(gotVisible1), len(wantVisible1))
+			if len(gotVisible1) != len(wantVisible1) {
+				t.Fatalf("visible text length mismatch (got=%d want=%d)", len(gotVisible1), len(wantVisible1))
 			}
 			offSys2, _ := assembleWorkerSystem(s2, d2, def, false)
-			if strings.Join(onSys2, "\n\n") != strings.Join(offSys2, "\n\n") {
-				t.Fatalf("worker 2 visible text mismatch")
+			if len(strings.Join(onSys2, "\n\n")) != len(strings.Join(offSys2, "\n\n")) {
+				t.Fatalf("worker 2 visible text length mismatch")
 			}
 		})
 	}
@@ -357,5 +357,30 @@ func TestWorkerExecuteCachePrefixEndToEnd(t *testing.T) {
 	if mainOn.DynamicBoundary != mainOff.DynamicBoundary || !slices.Equal(mainOn.System, mainOff.System) {
 		t.Fatalf("mainagent changed under ARTEX_CACHE_PREFIX=1: off=(%d,len=%d) on=(%d,len=%d)",
 			mainOff.DynamicBoundary, len(mainOff.System), mainOn.DynamicBoundary, len(mainOn.System))
+	}
+}
+
+type stubCoreTool struct {
+	actool.CoreTool
+	name string
+}
+
+func (s stubCoreTool) Name() string { return s.name }
+
+func TestOrderToolsDeterministic(t *testing.T) {
+	a := orderTools([]actool.CoreTool{
+		stubCoreTool{name: "mcp__z__run"},
+		stubCoreTool{name: "report_finding"},
+		stubCoreTool{name: "Bash"},
+		stubCoreTool{name: "mcp__a__list"},
+		stubCoreTool{name: "Read"},
+	})
+	var got []string
+	for _, tool := range a {
+		got = append(got, tool.Name())
+	}
+	want := []string{"Bash", "Read", "report_finding", "mcp__a__list", "mcp__z__run"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("orderTools = %v, want %v", got, want)
 	}
 }

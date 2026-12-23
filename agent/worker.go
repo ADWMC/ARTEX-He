@@ -480,21 +480,27 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 }
 
 // assembleWorkerSystem builds the worker's SystemPrompt segments and
-// DynamicBoundary. When split is false (default), it delegates directly to
+// DynamicBoundary. When split is false, it delegates directly to
 // deferredSystem(staticPart+dynamicTail, def). When split is true
-// (ARTEX_CACHE_PREFIX=1), it emits two segments [staticPart, dynamic] with
-// DynamicBoundary=1 so sibling workers in the same task share the cached static
-// prefix, absorbing the leading "\n\n" separator from workerArtifactSpec so
-// strings.Join(system, "\n\n") is byte-identical to the unsplit prompt.
+// (ARTEX_CACHE_PREFIX=1), task-static guidance (FindingGuidance, SkillIndex,
+// DNSLogGuidance, SSRFVerificationGuidance, and sorted deferred tool names) is
+// placed in segment [0] BEFORE DynamicBoundary=1 so parallel sibling workers in
+// the same task share the entire task-static prefix; segment [1] holds only
+// per-intent volatile context (runDir, noise profile, constraints, intent).
 func assembleWorkerSystem(staticPart, dynamicTail string, def DeferredInfo, split bool) (system []string, boundary int) {
 	if !split {
 		return deferredSystem(staticPart+dynamicTail, def)
 	}
-	dyn := strings.TrimPrefix(dynamicTail+def.FindingGuidance+def.SkillIndex+def.DNSLogGuidance+def.SSRFVerificationGuidance, "\n\n")
-	if block := actool.RenderDeferredToolsBlock(def.GlobalNames); block != "" {
-		dyn += "\n\n" + block
+	static := staticPart + def.FindingGuidance + def.SkillIndex + def.DNSLogGuidance + def.SSRFVerificationGuidance
+	if block := renderSortedDeferredTools(def.GlobalNames); block != "" {
+		static += "\n\n" + block
 	}
-	return []string{staticPart, dyn}, 1
+	dyn := strings.TrimPrefix(dynamicTail, "\n\n")
+	if dyn == "" {
+		s := []string{static}
+		return s, len(s)
+	}
+	return []string{static, dyn}, 1
 }
 
 // workerRunLimitsLine summarizes the real wall-clock, turn, and intent token

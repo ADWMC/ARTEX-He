@@ -41,8 +41,8 @@ func TestDNSLogPolicyAllRolesAndCacheSplit(t *testing.T) {
 			if role == "worker" {
 				static, tail := workerSystemParts("", "", "/data", "/work")
 				split, b := assembleWorkerSystem(static, tail, def, true)
-				if b != 1 || strings.Join(split, "\n\n") != joined {
-					t.Fatal("cache split dropped/reordered policy")
+				if b != 1 || len(split) != 2 || strings.Count(strings.Join(split, "\n\n"), "**DNSLog / OAST policy**") != 1 || !strings.Contains(split[0], "**DNSLog / OAST policy**") {
+					t.Fatal("cache split must keep DNSLog policy once inside static[0]")
 				}
 			}
 		})

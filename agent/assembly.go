@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"sync"
 
 	actool "github.com/Autumn-27/norma/tool"
@@ -90,10 +92,51 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	out = applyToolRAG(ctx, agentKey, out, def.Deferred, bm25Score)
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
 	def.DNSLogGuidance = dnslogGuidance
+	out = orderTools(out)
 	for i, t := range out {
 		out[i] = guardPanic(t)
 	}
 	return out, def, cleanup
+}
+
+// coreToolRank assigns sparse fixed positions to high-frequency core tools so
+// tool schema serialization stays byte-identical across turns and workers.
+var coreToolRank = map[string]int{
+	"Bash":             100,
+	"Read":             200,
+	"Write":            300,
+	"Edit":             400,
+	"Grep":             500,
+	"Glob":             600,
+	"WebFetch":         700,
+	"report_finding":   800,
+	"record_fact":      900,
+	"insert_assets":    1000,
+	"Skill":            1100,
+	"ExecuteExtraTool": 1200,
+}
+
+func orderTools(tools []actool.CoreTool) []actool.CoreTool {
+	if len(tools) <= 1 {
+		return tools
+	}
+	sorted := slices.Clone(tools)
+	slices.SortStableFunc(sorted, func(a, b actool.CoreTool) int {
+		na, nb := a.Name(), b.Name()
+		ra, oka := coreToolRank[na]
+		rb, okb := coreToolRank[nb]
+		if oka && okb && ra != rb {
+			return ra - rb
+		}
+		if oka != okb {
+			if oka {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(na, nb)
+	})
+	return sorted
 }
 
 // This policy reaches all roles, even when dnslog is disabled or unbound.

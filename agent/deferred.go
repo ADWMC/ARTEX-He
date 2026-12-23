@@ -22,7 +22,7 @@ import (
 // every round on instances without global MCP servers).
 func deferredSystem(sysText string, def DeferredInfo) (system []string, boundary int) {
 	sysText += def.FindingGuidance + def.SkillIndex + def.DNSLogGuidance + def.SSRFVerificationGuidance
-	block := actool.RenderDeferredToolsBlock(def.GlobalNames)
+	block := renderSortedDeferredTools(def.GlobalNames)
 	if block == "" {
 		s := []string{sysText}
 		return s, len(s)
@@ -30,6 +30,17 @@ func deferredSystem(sysText string, def DeferredInfo) (system []string, boundary
 	system = []string{sysText, block}
 	boundary = len(system) // b >= len → whole system prompt cached (SDK guard)
 	return system, boundary
+}
+
+// renderSortedDeferredTools sorts a copy of globalNames before rendering so
+// upstream map/DB order jitter cannot invalidate the cached tool-list prefix.
+func renderSortedDeferredTools(globalNames []string) string {
+	if len(globalNames) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), globalNames...)
+	sort.Strings(sorted)
+	return actool.RenderDeferredToolsBlock(sorted)
 }
 
 // skillIndexMax bounds the names-only skill index. Skills are meant to be few and
