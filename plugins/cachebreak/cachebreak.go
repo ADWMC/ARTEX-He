@@ -139,8 +139,9 @@ func apply(c *pluginrt.Ctx) error {
 	})
 
 	pluginrt.RegisterWaterfall(c, pluginrt.HookLLMResponse, 100, func(ctx context.Context, resp pluginrt.LLMResponseDraft, next pluginrt.Next[pluginrt.LLMResponseDraft]) (pluginrt.LLMResponseDraft, error) {
-		if resp.SessionID != "" && resp.InputTokens >= minToks {
-			ratio := float64(resp.CacheRead) / float64(resp.InputTokens)
+		denom := totalPromptTokens(resp)
+		if resp.SessionID != "" && denom >= minToks {
+			ratio := float64(resp.CacheRead) / float64(denom)
 			mu.Lock()
 			st := getOrCreate(resp.SessionID)
 			prevRatio := st.lastHitRatio
@@ -151,7 +152,7 @@ func apply(c *pluginrt.Ctx) error {
 			mu.Unlock()
 
 			if hadPrev && prevRatio > 0 && ratio < prevRatio*minDrop {
-				msg := fmt.Sprintf("cache_read ratio dropped %.0f%% -> %.0f%% (%d/%d)", prevRatio*100, ratio*100, resp.CacheRead, resp.InputTokens)
+				msg := fmt.Sprintf("cache_read ratio dropped %.0f%% -> %.0f%% (%d/%d)", prevRatio*100, ratio*100, resp.CacheRead, denom)
 				if len(reasons) > 0 {
 					msg += " | " + strings.Join(reasons, "; ")
 				}
@@ -169,6 +170,16 @@ func apply(c *pluginrt.Ctx) error {
 	})
 
 	return nil
+}
+
+// totalPromptTokens computes the unified cache hit-rate denominator matching both
+// OpenAI-style usage (InputTokens includes cached tokens) and Anthropic-style
+// usage (InputTokens excludes CacheRead and CacheWrite).
+func totalPromptTokens(resp pluginrt.LLMResponseDraft) int {
+	if resp.InputTokens >= resp.CacheRead+resp.CacheWrite {
+		return resp.InputTokens
+	}
+	return resp.InputTokens + resp.CacheRead + resp.CacheWrite
 }
 
 func shortHash(s string) string {

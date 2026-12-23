@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/pluginrt"
 	"github.com/Autumn-27/artex/plugins/cachebreak"
@@ -28,6 +29,7 @@ func (s *Server) initPlugins() {
 	}
 	s.plugins = rt
 	llmpool.SetPluginRuntime(rt)
+	agent.SetPluginRuntime(rt)
 	s.reconcilePluginsFromDB()
 }
 
