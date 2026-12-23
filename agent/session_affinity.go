@@ -26,6 +26,27 @@ import (
 type affinityBudgetKey struct{}
 type affinityBudget struct{ used atomic.Bool }
 
+type cacheAffinityKey struct{}
+
+// WithCacheAffinityKey sets a shared parent routing key (for example "task:<id>")
+// so parallel sibling workers hit the same warm upstream KV-cache node while
+// keeping their own transcript/metering SessionID.
+func WithCacheAffinityKey(ctx context.Context, key string) context.Context {
+	if ctx == nil || key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, cacheAffinityKey{}, key)
+}
+
+// CacheAffinityKeyFrom returns the shared parent cache affinity key, if any.
+func CacheAffinityKeyFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(cacheAffinityKey{}).(string)
+	return v
+}
+
 // affinityProvider establishes one recovery budget per logical invocation,
 // including all HTTP attempts performed inside Norma.
 type affinityProvider struct {
@@ -108,9 +129,15 @@ func (t *affinityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if sid == "" || !generationRequest(req, t.format) {
 		return t.base.RoundTrip(req)
 	}
+	// Sibling workers share their parent task affinity key when present,
+	// falling back to the session's own ID for single-session callers.
+	affinity := CacheAffinityKeyFrom(req.Context())
+	if affinity == "" {
+		affinity = sid
+	}
 	outgoing := req.Clone(req.Context())
 	if policy.PromptCacheKey {
-		outgoing, err = withPromptCacheKey(req, sid)
+		outgoing, err = withPromptCacheKey(req, affinity)
 		if err != nil {
 			if req.Body != nil {
 				_ = req.Body.Close()
@@ -121,10 +148,10 @@ func (t *affinityTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if policy.SessionHeader == "" {
 		return t.base.RoundTrip(outgoing)
 	}
-	key := strings.ToLower(req.URL.Scheme+"://"+req.URL.Host) + "\x00" + sid
-	route := sid
+	key := strings.ToLower(req.URL.Scheme+"://"+req.URL.Host) + "\x00" + affinity
+	route := affinity
 	if policy.RecoverSession {
-		route = t.route(key, sid)
+		route = t.route(key, affinity)
 	}
 	outgoing.Header.Set(policy.SessionHeader, route)
 	resp, err := t.base.RoundTrip(outgoing)

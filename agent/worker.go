@@ -838,6 +838,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// with or without persistence; Norma only puts it on ctx when it writes a transcript.
 	opts.SessionID = WorkerSessionID(ts.ID(), intent.ID)
 	ctx = transcript.WithSessionID(ctx, opts.SessionID)
+	// Share the parent task affinity key across parallel sibling workers so
+	// sticky upstream routers reuse the warm Layer 0/1 KV-cache prefix.
+	ctx = WithCacheAffinityKey(ctx, fmt.Sprintf("task:%d", taskID))
 	if w.tx != nil { // persist raw LLM conversation; one file per worked intent
 		opts.Transcript = w.tx
 	}
