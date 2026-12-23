@@ -43,7 +43,7 @@ func Manifest() pluginrt.Manifest {
 		Category: "cache",
 		Impacts:  []string{"llm"},
 		Settings: Settings{
-			MinDropRatio: 0.5,
+			MinDropRatio: 0.7,
 			MinInputToks: 2048,
 		},
 		Apply: apply,
@@ -52,7 +52,7 @@ func Manifest() pluginrt.Manifest {
 
 func apply(c *pluginrt.Ctx) error {
 	cfg := c.Config()
-	minDrop := asFloat(cfg["min_drop_ratio"], 0.5)
+	minDrop := asFloat(cfg["min_drop_ratio"], 0.7)
 	minToks := asInt(cfg["min_input_tokens"], 2048)
 
 	var (
