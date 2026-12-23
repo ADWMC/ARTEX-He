@@ -732,12 +732,15 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		}
 	}
 	staticPart, dynamicTail := workerSystemParts(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
-	dynamicTail += frameLessonsBlock(w.lessonsBlock)
+	taskStatic := ""
 	if w.wantConstraints() {
-		dynamicTail += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
+		// Operation constraints are task-static red lines: keeping them in static[0]
+		// preserves highest priority AND keeps the prefix identical across sibling workers.
+		taskStatic += constraintBlock(ts)
 	}
-	// intent block → launch instruction in the system tail; intent-anchored assets
-	// carry target-influenced fields (PageTitle, Description, etc.) and go into
+	dynamicTail += frameLessonsBlock(w.lessonsBlock)
+	// intent block → launch instruction; intent-anchored assets carry
+	// target-influenced fields (PageTitle, Description, etc.) and go into
 	// the launch user message inside workerEnv's data envelope (#124).
 	dynamicTail += renderIntentTask(intent)
 	if as != nil {
@@ -765,7 +768,20 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		}
 	}
 	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
-	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
+	splitCache := cachePrefixEnabled()
+	var system []string
+	var boundary int
+	var runtimeUserPrefix string
+	if splitCache {
+		// Move per-intent volatile context into the launch user message so the
+		// joined system prompt stays 100% byte-identical across sibling workers
+		// (OpenAI-compatible providers fall back to coarse 2048-token blocks or
+		// 0% hits when volatile text sits inside system).
+		system, boundary = assembleWorkerSystem(staticPart+taskStatic, "", def, true)
+		runtimeUserPrefix = strings.TrimPrefix(dynamicTail, "\n\n")
+	} else {
+		system, boundary = assembleWorkerSystem(staticPart, taskStatic+dynamicTail, def, false)
+	}
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
 	// decides the wrap-up prompt (see taskclock.go).
 	tc := taskClockFrom(ctx)
@@ -857,7 +873,13 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// to compact away. In the rare case the overview marshals to empty, fall back to a
 	// launch sentence so the first turn isn't an empty user message.
 	input := overview
-	if strings.TrimSpace(input) == "" {
+	if runtimeUserPrefix != "" {
+		if strings.TrimSpace(input) != "" {
+			input = runtimeUserPrefix + "\n\n" + input
+		} else {
+			input = runtimeUserPrefix
+		}
+	} else if strings.TrimSpace(input) == "" {
 		input = "Start executing the intent claimed in system: do only it, produce only facts, assets, findings, stop when done."
 	}
 	if limits := workerRunLimitsLine(ctx, maxDur, opts.MaxTurns); limits != "" {

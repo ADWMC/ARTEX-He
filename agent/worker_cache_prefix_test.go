@@ -241,25 +241,26 @@ func TestWorkerExecuteCachePrefixEndToEnd(t *testing.T) {
 		t.Fatalf("expected flag-off worker system[0] to differ because runDir/intent are inside it")
 	}
 
-	// 2. Flag ON (default when unset): static prefix identical across sibling workers, dynamic differs,
-	// visible text byte-identical, tools unchanged, deferred block inside dynamic,
-	// norma's appended untrusted-output note preserved as System[2].
+	// 2. Flag ON (default when unset): system prompt is 100% task-static and
+	// byte-identical across sibling workers (System[0] holds static body +
+	// constraints + task-static guidance + sorted deferred block; System[1] is
+	// norma's fixed untrusted-output note). Per-intent volatile fields (runDir,
+	// intent, launch line, lessons) live in the launch user message so OpenAI-
+	// compatible providers reuse the full KV cache prefix instead of falling back
+	// to coarse 2048-token blocks.
 	t.Setenv(CachePrefixEnv, "")
 	req1On := runWorker(intent1, "")
 	req2On := runWorker(intent2, "")
 
-	if req1On.DynamicBoundary != 1 || req2On.DynamicBoundary != 1 || len(req1On.System) != 3 || len(req2On.System) != 3 {
-		t.Fatalf("flag on shape: w1=(%d,%d) w2=(%d,%d), want (1,3)",
+	if req1On.DynamicBoundary != 1 || req2On.DynamicBoundary != 1 || len(req1On.System) != 2 || len(req2On.System) != 2 {
+		t.Fatalf("flag on shape: w1=(%d,%d) w2=(%d,%d), want (1,2)",
 			req1On.DynamicBoundary, len(req1On.System), req2On.DynamicBoundary, len(req2On.System))
 	}
-	if req1On.System[2] != req1Off.System[2] || req2On.System[2] != req2Off.System[2] {
+	if req1On.System[1] != req1Off.System[2] || req2On.System[1] != req2Off.System[2] {
 		t.Fatalf("norma untrusted-output note segment changed under ARTEX_CACHE_PREFIX=1")
 	}
 	if req1On.System[0] != req2On.System[0] {
 		t.Fatalf("flag on static prefix differs between sibling workers")
-	}
-	if req1On.System[1] == req2On.System[1] {
-		t.Fatalf("flag on dynamic suffix should differ between sibling workers")
 	}
 
 	runDir1 := filepath.Join(workDir, "tasks", fmt.Sprint(task.ID), fmt.Sprintf("i%d", intent1.ID))
@@ -274,43 +275,41 @@ func TestWorkerExecuteCachePrefixEndToEnd(t *testing.T) {
 		{"worker1", req1On, runDir1, "inspect alpha auth", dom1},
 		{"worker2", req2On, runDir2, "inspect beta checkout", dom2},
 	} {
-		for _, needle := range []string{pair.runDir, pair.intent, "stay within test scope", "Start executing the intent above:", "<available-deferred-tools>", "mcp__demo__scanner"} {
-			if !strings.Contains(pair.req.System[1], needle) {
-				t.Errorf("%s dynamic segment missing %q", pair.name, needle)
-			}
-			if strings.Contains(pair.req.System[0], needle) {
-				t.Errorf("%s static segment unexpectedly contains %q", pair.name, needle)
+		for _, staticNeedle := range []string{"stay within test scope", "<available-deferred-tools>", "mcp__demo__scanner"} {
+			if !strings.Contains(pair.req.System[0], staticNeedle) {
+				t.Errorf("%s static[0] missing task-static %q", pair.name, staticNeedle)
 			}
 		}
-		// Intent assets moved to the framed launch user message (#124 P4.3) so target-controlled
-		// fields never appear unframed in the worker system prompt.
 		if strings.Contains(pair.req.System[0], pair.domain) || strings.Contains(pair.req.System[1], pair.domain) {
 			t.Errorf("%s system prompt unexpectedly contains target asset domain %q", pair.name, pair.domain)
 		}
 		rawMsgs, _ := json.Marshal(pair.req.Messages)
 		userMsg := string(rawMsgs)
+		for _, volatileNeedle := range []string{pair.runDir, pair.intent, "Start executing the intent above:"} {
+			if strings.Contains(pair.req.System[0], volatileNeedle) {
+				t.Errorf("%s static[0] unexpectedly contains volatile %q", pair.name, volatileNeedle)
+			}
+			if !strings.Contains(userMsg, volatileNeedle) {
+				t.Errorf("%s launch user message missing volatile %q", pair.name, volatileNeedle)
+			}
+		}
 		if !strings.Contains(userMsg, pair.domain) || !strings.Contains(userMsg, "field=intent_assets]]") {
 			t.Errorf("%s launch user message missing framed intent_assets for %q", pair.name, pair.domain)
 		}
 	}
 
-	if strings.Join(req1On.System, "\n\n") != strings.Join(req1Off.System, "\n\n") {
-		t.Fatalf("worker 1 visible prompt changed under ARTEX_CACHE_PREFIX=1")
-	}
-	if strings.Join(req2On.System, "\n\n") != strings.Join(req2Off.System, "\n\n") {
-		t.Fatalf("worker 2 visible prompt changed under ARTEX_CACHE_PREFIX=1")
-	}
-
 	// With RSI lessons enabled (framed with a per-run random nonce), lessons stay in
-	// System[1] so System[0] remains byte-identical across sibling workers.
+	// the launch user message so System[0] remains byte-identical across sibling workers.
 	const sampleLessons = "- [positive, 1 evidence] sqli: verified"
 	req1Lessons := runWorker(intent1, sampleLessons)
 	req2Lessons := runWorker(intent2, sampleLessons)
 	if req1Lessons.System[0] != req1On.System[0] || req2Lessons.System[0] != req1On.System[0] {
 		t.Fatalf("lessons block leaked into static prefix")
 	}
-	if !strings.Contains(req1Lessons.System[1], sampleLessons) || !strings.Contains(req2Lessons.System[1], sampleLessons) {
-		t.Fatalf("lessons block missing from dynamic segment")
+	rawL1, _ := json.Marshal(req1Lessons.Messages)
+	rawL2, _ := json.Marshal(req2Lessons.Messages)
+	if !strings.Contains(string(rawL1), sampleLessons) || !strings.Contains(string(rawL2), sampleLessons) {
+		t.Fatalf("lessons block missing from launch user message")
 	}
 
 	toolsOffJSON, _ := json.Marshal(req1Off.Tools)
