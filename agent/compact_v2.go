@@ -334,10 +334,16 @@ var (
 	summaryBlockRe  = regexp.MustCompile(`(?is)<summary>(.*?)</summary>`)
 )
 
-// extractSummaryBlock strips internal <analysis> scratchpad text and extracts
-// the <summary> body when present.
+// extractSummaryBlock strips internal <analysis> scratchpad text (including
+// unclosed <analysis> blocks truncated by max_tokens) and extracts the
+// <summary> body when present.
 func extractSummaryBlock(raw string) string {
 	cleaned := analysisBlockRe.ReplaceAllString(raw, "")
+	if idx := strings.Index(strings.ToLower(cleaned), "<analysis>"); idx >= 0 {
+		// Truncated mid-<analysis>: discard the unclosed scratchpad rather than
+		// injecting partial reasoning into compacted history.
+		cleaned = cleaned[:idx]
+	}
 	if m := summaryBlockRe.FindStringSubmatch(cleaned); len(m) == 2 {
 		return strings.TrimSpace(m[1])
 	}

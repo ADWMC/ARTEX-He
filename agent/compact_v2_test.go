@@ -122,3 +122,12 @@ func TestCompactV2ReplaysParentPrefixStripsAnalysisAndFailsSafe(t *testing.T) {
 		t.Fatalf("expected original history on LLM error, got len=%d want=%d", len(orig), len(msgs))
 	}
 }
+
+func TestExtractSummaryBlockRejectsUnclosedAnalysis(t *testing.T) {
+	if got := extractSummaryBlock("<analysis>truncated scratchpad without close"); got != "" {
+		t.Fatalf("expected empty summary for unclosed <analysis>, got %q", got)
+	}
+	if got := extractSummaryBlock("<analysis>ok</analysis>\n<summary>clean</summary>"); got != "clean" {
+		t.Fatalf("expected extracted summary, got %q", got)
+	}
+}
